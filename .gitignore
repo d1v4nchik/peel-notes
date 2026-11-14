@@ -1,0 +1,18 @@
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/.kotlin/
+android/local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Mac
+.DS_Store
+build/
+*.dmg
+
+# Python
+__pycache__/

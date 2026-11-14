@@ -1,0 +1,164 @@
+[
+  {
+    "id": "3D56BD68-BDF3-49BB-A63A-79D2B2A235F2",
+    "text": "Groceries 🛒\n☐ oat milk\n☑ strawberries\n☐ **sourdough** bread\n\t☐ from the nice bakery\n☐ honey",
+    "color": "mint",
+    "pinned": true,
+    "saved": true,
+    "isOpen": true,
+    "tags": [
+      "shopping"
+    ],
+    "isScreenshot": false,
+    "createdAt": "2026-11-14T11:40:00Z",
+    "updatedAt": "2026-11-14T11:40:00Z",
+    "frame": [
+      [
+        120,
+        300
+      ],
+      [
+        280,
+        260
+      ]
+    ]
+  },
+  {
+    "id": "036FBC1C-5CD3-4C6F-A586-DC9997E1CD9E",
+    "text": "Weekend plans\n# Saturday\n• brunch with Mia\n• ==farmers market==\n\t• flowers 🌷\n## Sunday\n1. clean room\n2. *read* in the park\n---\n> slow down, it's the weekend",
+    "color": "blush",
+    "pinned": true,
+    "saved": true,
+    "isOpen": false,
+    "tags": [
+      "personal"
+    ],
+    "isScreenshot": false,
+    "createdAt": "2026-11-14T10:20:00Z",
+    "updatedAt": "2026-11-14T10:20:00Z",
+    "frame": [
+      [
+        120,
+        300
+      ],
+      [
+        280,
+        260
+      ]
+    ]
+  },
+  {
+    "id": "4D2816FF-6D76-475B-B120-E8B779AEE955",
+    "text": "Study timetable\n| Day | Subject | Time |\n|---|---|---|\n| Mon | Biology | 4pm |\n| Wed | Maths | 5pm |\n| Fri | English | 3pm |",
+    "color": "sky",
+    "pinned": true,
+    "saved": true,
+    "isOpen": false,
+    "tags": [
+      "idea"
+    ],
+    "isScreenshot": false,
+    "createdAt": "2026-11-13T19:00:00Z",
+    "updatedAt": "2026-11-13T19:00:00Z",
+    "frame": [
+      [
+        120,
+        300
+      ],
+      [
+        280,
+        260
+      ]
+    ]
+  },
+  {
+    "id": "A41A3112-9445-4EC8-AFAD-DFD8791DB990",
+    "text": "Gift ideas\n• candle for mum\n• =l=lilac scarf=l=\n• `blue` notebook\n• ~~socks~~ something cuter",
+    "color": "lilac",
+    "pinned": true,
+    "saved": true,
+    "isOpen": false,
+    "tags": [],
+    "isScreenshot": false,
+    "createdAt": "2026-11-13T15:00:00Z",
+    "updatedAt": "2026-11-13T15:00:00Z",
+    "frame": [
+      [
+        120,
+        300
+      ],
+      [
+        280,
+        260
+      ]
+    ]
+  },
+  {
+    "id": "82CF2471-F1A4-462C-92C2-382B5F5B715B",
+    "text": "Morning routine ☀️\n☑ water\n☑ stretch\n☐ journal\n☐ skincare",
+    "color": "butter",
+    "pinned": true,
+    "saved": true,
+    "isOpen": true,
+    "tags": [],
+    "isScreenshot": false,
+    "createdAt": "2026-11-14T08:00:00Z",
+    "updatedAt": "2026-11-14T08:00:00Z",
+    "frame": [
+      [
+        120,
+        300
+      ],
+      [
+        280,
+        260
+      ]
+    ]
+  },
+  {
+    "id": "0317A601-21CD-430D-AD4F-9E05A19F74C5",
+    "text": "Book list\n1. The Secret Garden\n2. __Little Women__\n3. Anne of Green Gables",
+    "color": "paper",
+    "pinned": true,
+    "saved": true,
+    "isOpen": false,
+    "tags": [
+      "important"
+    ],
+    "isScreenshot": false,
+    "createdAt": "2026-11-12T12:00:00Z",
+    "updatedAt": "2026-11-12T12:00:00Z",
+    "frame": [
+      [
+        120,
+        300
+      ],
+      [
+        280,
+        260
+      ]
+    ]
+  },
+  {
+    "id": "410A2013-C61A-4CB6-A7FC-04705DF10A5C",
+    "text": "Recipe: banana bread\n• 3 ripe bananas\n• 250g flour\n• a pinch of =o=cinnamon=o=",
+    "color": "peach",
+    "pinned": true,
+    "saved": true,
+    "isOpen": false,
+    "tags": [],
+    "isScreenshot": false,
+    "createdAt": "2026-11-11T12:00:00Z",
+    "updatedAt": "2026-11-11T12:00:00Z",
+    "frame": [
+      [
+        120,
+        300
+      ],
+      [
+        280,
+        260
+      ]
+    ]
+  }
+]

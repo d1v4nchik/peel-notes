@@ -90,6 +90,7 @@ import local.peel.android.model.TagInfo
 import local.peel.android.model.Tables
 import local.peel.android.model.Tags
 import local.peel.android.model.Recipes
+import local.peel.android.model.embed
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -183,6 +184,14 @@ fun NoteScreen(store: Store, noteId: String, onClose: () -> Unit, onTossed: (Str
                         text = { Text(if (note.isOpen) "🗒  Take off the Mac's desktop" else "🗒  Stick on the Mac's desktop") },
                         onClick = { menu = false; store.update(noteId) { it.withOpen(!it.isOpen) } },
                     )
+                    if (!Recipes.isRecipe(note)) DropdownMenuItem(text = { Text("🍳  Turn into a recipe") }, onClick = {
+                        menu = false
+                        val text = local.peel.android.model.RecipeImport.convertNote(note.with("text" to kotlinx.serialization.json.JsonPrimitive(editor.text)))
+                        store.addTag(Recipes.tagInfo)
+                        store.update(noteId) { it.withText(text).withTags(it.tags + Recipes.TAG) }
+                        editor.load(text)
+                        lastWritten = text
+                    })
                     DropdownMenuItem(text = { Text("🖼  Add a picture") }, onClick = {
                         menu = false
                         picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -235,7 +244,9 @@ fun NoteScreen(store: Store, noteId: String, onClose: () -> Unit, onTossed: (Str
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 14.dp),
         ) {
-            note.image?.let { name -> NoteImage(store.imageFile(name)) }
+            val embed = note.embed
+            if (embed != null) EmbedCard(store, note, embed)
+            else note.image?.let { name -> NoteImage(store.imageFile(name)) }
             val isRecipe = Recipes.isRecipe(note)
             if (isRecipe) {
                 RecipePanel(store, note, editor, recipe)

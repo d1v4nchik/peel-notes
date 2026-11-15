@@ -74,12 +74,8 @@ fun SyncScreen(status: SyncStatus, onClose: () -> Unit) {
         IconButton(onClick = onClose, modifier = Modifier.padding(top = 4.dp)) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Ink)
         }
-        Text("Settings", style = PeelType.title.copy(fontSize = 26.sp, fontWeight = FontWeight.ExtraBold))
-        Spacer(Modifier.height(18.dp))
-        LookSettings()
-        Spacer(Modifier.height(28.dp))
-        Text("Sync with your Mac", style = PeelType.subheading)
-        Spacer(Modifier.height(4.dp))
+        Text("Sync with your Mac", style = PeelType.title.copy(fontSize = 26.sp, fontWeight = FontWeight.ExtraBold))
+        Spacer(Modifier.height(6.dp))
         Text(
             "Your notes travel straight between your phone and your Mac over your Wi‑Fi. No accounts, no cloud.",
             style = PeelType.small.copy(color = Ink.copy(alpha = 0.6f)),

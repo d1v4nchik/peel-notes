@@ -70,7 +70,8 @@ object AutoTag {
     const val SCREENSHOT = "📸 screenshot"
     const val PICTURE = "🖼 picture"
     const val TODO = "✅ to-do"
-    val ALL = listOf(WEB, SCREENSHOT, PICTURE, TODO)
+    const val VIDEO = "🎬 video"
+    val ALL = listOf(WEB, SCREENSHOT, PICTURE, TODO, VIDEO)
 }
 
 /** A tag in the library: same JSON as the Mac's UserDefaults "tagLibrary". */
@@ -89,7 +90,7 @@ object Tags {
     )
 
     private val fixed = mapOf(
-        AutoTag.WEB to 4, AutoTag.SCREENSHOT to 5, AutoTag.PICTURE to 6, AutoTag.TODO to 3,
+        AutoTag.WEB to 4, AutoTag.SCREENSHOT to 5, AutoTag.PICTURE to 6, AutoTag.TODO to 3, AutoTag.VIDEO to 5,
         "important" to 0, "idea" to 1, "work" to 7, "home" to 3, "shopping" to 6, "personal" to 2,
     )
 

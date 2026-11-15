@@ -218,7 +218,11 @@ class Mac:
         return e["rev"] if e else 0
 
     def images_of(self, note):
-        return [note["image"]] if note.get("image") else []
+        files = [note["image"]] if note.get("image") else []
+        embed = note.get("embed") or {}
+        if isinstance(embed, dict) and embed.get("file"):
+            files.append(embed["file"])
+        return files
 
     # merging (SYNC.md §8)
     def apply_change(self, change):
@@ -480,7 +484,7 @@ class Handler(BaseHTTPRequestHandler):
             answer = MAC.wait(body.get("since", 0))
         elif path in ("/v1/image/get", "/v1/image/put"):
             name = body.get("name", "")
-            if "/" in name or ".." in name or not name.lower().endswith((".png", ".jpg")):
+            if "/" in name or ".." in name or not name.lower().endswith((".png", ".jpg", ".mp4", ".mov", ".m4v", ".webm")):
                 return self.error(400, "bad-request")
             file = os.path.join(MAC.dir, "images", name)
             if path == "/v1/image/get":

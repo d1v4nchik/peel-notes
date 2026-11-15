@@ -71,8 +71,10 @@ class Note(val raw: JsonObject) {
 
     val autoTags: List<String>
         get() = buildList {
-            if (source != null) add(AutoTag.WEB)
-            if (image != null) add(if (isScreenshot) AutoTag.SCREENSHOT else AutoTag.PICTURE)
+            if (Embed.of(this@Note) != null) add(AutoTag.VIDEO) else {
+                if (source != null) add(AutoTag.WEB)
+                if (image != null) add(if (isScreenshot) AutoTag.SCREENSHOT else AutoTag.PICTURE)
+            }
             if (text.contains('☐') && tags.none { it.contains("recipe", ignoreCase = true) }) add(AutoTag.TODO)
         }
 

@@ -187,3 +187,197 @@ object Recipes {
         return "☐ " + listOf(number, unit, name).filter { it.isNotBlank() }.joinToString(" ")
     }
 }
+
+// MARK: - Turning other things into recipes
+
+object RecipeImport {
+    /**
+     * From a recipe web page's schema.org data (almost every recipe site has it):
+     * name, servings, times, ingredients and steps.
+     */
+    fun fromSchema(recipe: kotlinx.serialization.json.JsonObject): String? {
+        fun str(key: String) = recipe[key]?.let(::text)?.takeIf { it.isNotBlank() }
+        val name = str("name") ?: return null
+        val ingredients = list(recipe["recipeIngredient"] ?: recipe["ingredients"]).map(::clean).filter { it.isNotBlank() }
+        if (ingredients.isEmpty()) return null
+        val lines = mutableListOf(name)
+        servingsOf(recipe["recipeYield"])?.let { lines += "🍽 Serves $it" }
+        (str("totalTime") ?: str("cookTime"))?.let(::duration)?.let { lines += "⏱ $it" }
+        lines += "## Ingredients"
+        ingredients.forEach { lines += "☐ $it" }
+        val steps = steps(recipe["recipeInstructions"])
+        if (steps.isNotEmpty()) {
+            lines += "## Steps"
+            var n = 0
+            for ((section, step) in steps) {
+                if (section != null) { lines += "**$section**"; n = 0 }
+                if (step != null) lines += "${++n}. $step"
+            }
+        }
+        return lines.joinToString("\n")
+    }
+
+    /** Finds the Recipe in a page's JSON-LD blocks (they nest it in arrays and @graph lists). */
+    fun findRecipe(element: kotlinx.serialization.json.JsonElement): kotlinx.serialization.json.JsonObject? = when (element) {
+        is kotlinx.serialization.json.JsonArray -> element.firstNotNullOfOrNull(::findRecipe)
+        is kotlinx.serialization.json.JsonObject -> {
+            val type = element["@type"]
+            val types = when (type) {
+                is kotlinx.serialization.json.JsonArray -> type.mapNotNull { it.stringOrNull() }
+                null -> emptyList()
+                else -> listOfNotNull(type.stringOrNull())
+            }
+            if (types.any { it.equals("Recipe", true) }) element
+            else (element["@graph"] ?: element["mainEntity"])?.let(::findRecipe)
+        }
+        else -> null
+    }
+
+    /**
+     * From free text, like an Instagram caption or a YouTube description:
+     * finds the ingredient list (and the method, if there is one). Returns null if it isn't a recipe.
+     */
+    fun fromText(title: String, raw: String): String? {
+        val lines = splitLines(raw)
+        if (lines.isEmpty()) return null
+        val ingHead = lines.indexOfFirst { isHeader(it, ingredientWords) }
+        val stepHead = lines.indexOfFirst { isHeader(it, stepWords) }
+        val ingredients = mutableListOf<String>()
+        val steps = mutableListOf<String>()
+
+        if (ingHead >= 0) {
+            val end = if (stepHead > ingHead) stepHead else lines.size
+            for (line in lines.subList(ingHead + 1, end)) {
+                if (isHeader(line, stepWords)) break
+                if (stepHead < 0 && line.length > 90) steps += line else if (!isHeader(line, otherWords)) ingredients += line
+            }
+            if (stepHead > ingHead) lines.drop(stepHead + 1).filterNot { isHeader(it, otherWords) }.forEach { steps += it }
+        } else {
+            var inList = false
+            for ((i, line) in lines.withIndex()) {
+                if (i == 0 && line.equals(title, true)) continue
+                when {
+                    looksLikeIngredient(line) -> { ingredients += line; inList = true }
+                    inList && (looksLikeStep(line) || line.trim().split(Regex("""\s+""")).size >= 5) -> steps += line
+                }
+            }
+        }
+        val cleanIngredients = ingredients.map(::cleanBullet).filter { it.isNotBlank() && it.length <= 120 }
+        if (cleanIngredients.size < 3) return null
+
+        val out = mutableListOf(title.ifBlank { "Recipe" })
+        Regex("""(?i)\b(?:serves|servings?|portions?|makes|for)\s*:?\s*(\d{1,2})\b""").find(raw)?.let { out += "🍽 Serves ${it.groupValues[1]}" }
+        out += "## Ingredients"
+        cleanIngredients.forEach { out += "☐ $it" }
+        val cleanSteps = steps.map(::cleanStep).filter { it.isNotBlank() && !it.startsWith("#") }
+        if (cleanSteps.isNotEmpty()) {
+            out += "## Steps"
+            cleanSteps.forEachIndexed { i, s -> out += "${i + 1}. $s" }
+        }
+        return out.joinToString("\n")
+    }
+
+    /** Is this note already shaped like a recipe, or can it be? Returns the recipe text. */
+    fun convertNote(note: Note): String {
+        val title = note.title
+        val body = note.text.substringAfter('\n', "")
+        return fromText(title, body) ?: (note.text.trimEnd() + "\n" + listOf("🍽 Serves 2", "## Ingredients", "☐ ", "## Steps", "1. ").joinToString("\n"))
+    }
+
+    // MARK: helpers
+
+    private val ingredientWords = listOf("ingredients", "ingredient", "you'll need", "you’ll need", "you will need", "what you need", "shopping list", "zutaten", "ingredientes", "ingrédients")
+    private val stepWords = listOf("method", "instructions", "instruction", "directions", "steps", "preparation", "how to make", "how to", "recipe:", "zubereitung", "preparación", "préparation")
+    private val otherWords = listOf("notes", "tips", "nutrition", "equipment", "follow", "#")
+
+    private fun isHeader(line: String, words: List<String>): Boolean {
+        val l = line.lowercase().trim().trimStart { !it.isLetter() }.trimEnd(':', ' ', '.', '!')
+        return l.length <= 40 && words.any { l == it || l.startsWith("$it ") || l.startsWith("$it:") || (it == "#" && line.trim().startsWith("#")) }
+    }
+
+    private val quantity = Regex("""^(\d|[½¼¾⅓⅔⅛]|a |an |one |two |three |four |half |pinch|handful|dash|splash|some )""", RegexOption.IGNORE_CASE)
+
+    private fun looksLikeIngredient(line: String): Boolean {
+        val c = cleanBullet(line)
+        val bulleted = line.trimStart().firstOrNull()?.let { !it.isLetterOrDigit() } == true
+        return c.length in 2..80 && !looksLikeStep(line) && (quantity.containsMatchIn(c) || (bulleted && c.split(' ').size <= 8))
+    }
+
+    private fun looksLikeStep(line: String) = Regex("""^\s*(?:step\s*\d+|\d{1,2}[.)]\s)""", RegexOption.IGNORE_CASE).containsMatchIn(line)
+
+    /** Captions often arrive as one long line with • or – between items; split those back up. */
+    private fun splitLines(raw: String): List<String> {
+        var text = raw.replace("\r", "").replace("\\n", "\n")
+        if (text.count { it == '\n' } < 3) {
+            // "Ingredients: • 200g butter • 1 egg. Method: Cream…" all on one line.
+            text = text.replace(Regex("""(?i)[.,;]?\s*\b(ingredients|you'll need|method|instructions|directions|steps|preparation)\s*:\s*"""), "\n$1:\n")
+                .replace(Regex("""\s*(?=[•▪️◦✔️✅🔸🔹➡️👉]\s)"""), "\n").replace(Regex("""\s[-–]\s(?=\d)"""), "\n")
+        }
+        return text.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    private fun cleanBullet(line: String): String =
+        line.trim().replace(Regex("""^[\p{So}\p{Sk}\p{Pd}•▪◦·*✔✅☐☑️‍\s]+"""), "").trim()
+
+    private fun cleanStep(line: String): String =
+        cleanBullet(line).replace(Regex("""^(?:step\s*\d+\s*[:.)-]?|\d{1,2}[.)])\s*""", RegexOption.IGNORE_CASE), "").trim()
+
+    private fun text(e: kotlinx.serialization.json.JsonElement): String = when (e) {
+        is kotlinx.serialization.json.JsonPrimitive -> clean(e.content)
+        is kotlinx.serialization.json.JsonArray -> e.joinToString(" ") { text(it) }
+        is kotlinx.serialization.json.JsonObject -> e["text"]?.let(::text) ?: e["name"]?.let(::text) ?: ""
+    }
+
+    private fun list(e: kotlinx.serialization.json.JsonElement?): List<String> = when (e) {
+        null -> emptyList()
+        is kotlinx.serialization.json.JsonArray -> e.map(::text)
+        else -> text(e).split("\n")
+    }
+
+    private fun steps(e: kotlinx.serialization.json.JsonElement?): List<Pair<String?, String?>> = when (e) {
+        null -> emptyList()
+        is kotlinx.serialization.json.JsonPrimitive -> text(e).split(Regex("""\n+|(?<=\.)\s+(?=[A-Z])""")).map { it.trim() }.filter { it.length > 2 }.map { null to it }
+        is kotlinx.serialization.json.JsonArray -> e.flatMap { steps(it) }
+        is kotlinx.serialization.json.JsonObject -> {
+            val items = e["itemListElement"]
+            if (items != null) listOf((e["name"]?.let(::text) ?: "") to null).filter { it.first.isNotBlank() } + steps(items)
+            else listOfNotNull(text(e).takeIf { it.isNotBlank() }?.let { null to it })
+        }
+    }
+
+    private fun servingsOf(e: kotlinx.serialization.json.JsonElement?): Int? {
+        val s = when (e) {
+            null -> return null
+            is kotlinx.serialization.json.JsonArray -> e.joinToString(" ") { text(it) }
+            else -> text(e)
+        }
+        return Regex("""\d{1,3}""").find(s)?.value?.toIntOrNull()?.takeIf { it in 1..100 }
+    }
+
+    /** "PT1H30M" → "1 h 30 min". */
+    fun duration(iso: String): String? {
+        val m = Regex("""P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?""").matchEntire(iso.trim()) ?: return null
+        val d = m.groupValues[1].toIntOrNull() ?: 0
+        val h = (m.groupValues[2].toIntOrNull() ?: 0) + d * 24
+        val min = m.groupValues[3].toIntOrNull() ?: 0
+        if (h == 0 && min == 0) return null
+        return listOfNotNull(h.takeIf { it > 0 }?.let { "$it h" }, min.takeIf { it > 0 }?.let { "$it min" }).joinToString(" ")
+    }
+
+    /** Strips HTML tags and entities that recipe sites leave in their data. */
+    fun clean(s: String): String {
+        var t = s.replace(Regex("""<[^>]+>"""), " ")
+        val named = mapOf("amp" to "&", "quot" to "\"", "apos" to "'", "#39" to "'", "nbsp" to " ", "lt" to "<", "gt" to ">",
+            "frac12" to "½", "frac14" to "¼", "frac34" to "¾", "deg" to "°", "ndash" to "–", "mdash" to "—", "rsquo" to "’", "lsquo" to "‘",
+            "rdquo" to "”", "ldquo" to "“", "hellip" to "…", "eacute" to "é", "egrave" to "è", "uuml" to "ü", "ouml" to "ö", "auml" to "ä")
+        t = Regex("""&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z0-9]+);""").replace(t) { m ->
+            val code = m.groupValues[1]
+            when {
+                code.startsWith("#x") -> code.drop(2).toIntOrNull(16)?.let { String(Character.toChars(it)) } ?: m.value
+                code.startsWith("#") && code != "#39" -> code.drop(1).toIntOrNull()?.let { String(Character.toChars(it)) } ?: m.value
+                else -> named[code] ?: m.value
+            }
+        }
+        return t.replace(Regex("""\s+"""), " ").trim()
+    }
+}

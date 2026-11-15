@@ -10,7 +10,7 @@ or `ANDROID_HOME`, then:
 
 ```bash
 ./gradlew assembleRelease     # → app/build/outputs/apk/release/app-release.apk
-./gradlew testDebugUnitTest   # markup, tables, tags and recipe scaling
+./gradlew testDebugUnitTest   # markup, tables, tags, recipe scaling and importing, video links, versions
 ```
 
 The release build is signed with the local debug key so it installs straight away. Use your own signing key to publish to a store.
@@ -27,9 +27,12 @@ The release build is signed with the local debug key so it installs straight awa
 | `model/Note.kt` | a note backed by its raw JSON, so fields from newer Mac versions survive a round trip |
 | `model/Markup.kt` | Peel's markup rules (the same as the Mac): lines, inline styles, tables |
 | `model/Colors.kt` | papers, highlighter pens, tag colours |
-| `model/Recipe.kt` | spotting recipes, reading amounts, scaling them, the ingredient pantry |
+| `model/Recipe.kt` | spotting recipes, scaling amounts, the ingredient pantry, and importing recipes from recipe sites and captions |
+| `model/Embed.kt` | recognising YouTube, Instagram and TikTok links, and video files |
+| `clip/` | Share → Peel: turns links, text, pictures and videos into notes |
+| `Updater.kt` | checks the repo's releases for a newer `Peel.apk` and hands it to Android's installer |
 | `data/Store.kt` | notes, tags, pictures and sync bookkeeping on disk |
 | `sync/` | X25519 pairing with a 6‑digit code, AES‑GCM sealing, Bonjour discovery, the sync loop |
-| `ui/` | home grid, line‑by‑line editor, recipe panel, settings, pairing |
+| `ui/` | home grid, line‑by‑line editor, recipe panel, video player, grouped settings, pairing |
 | `widget/` | the note widget (tickable checkboxes) and the quick new‑note widget |
 | `tools/` | `mock_mac.py` (a stand‑in Mac), `test_protocol.py`, demo notes |

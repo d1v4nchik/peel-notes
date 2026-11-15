@@ -123,8 +123,9 @@ object SyncManager {
             // Pictures first, so the Mac has them when the note arrives.
             for ((note, _, _) in out.changes) {
                 val known = store.sync.images[note.id].orEmpty()
-                for (name in listOfNotNull(note.image) - known.toSet()) {
-                    if (!store.hasImage(name)) continue
+                // (Video files ride along like pictures; very big ones stay on the phone.)
+                for (name in listOfNotNull(note.image, (note.raw["embed"] as? JsonObject)?.get("file")?.stringOrNull()) - known.toSet()) {
+                    if (!store.hasImage(name) || store.imageFile(name).length() > 28_000_000) continue
                     call(mac, "/v1/image/put", buildJsonObject {
                         put("name", name)
                         put("data", b64(store.imageFile(name).readBytes()))

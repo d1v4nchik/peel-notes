@@ -42,6 +42,7 @@ sealed interface Screen {
     data object Home : Screen
     data class Edit(val id: String) : Screen
     data object Sync : Screen
+    data object Settings : Screen
 }
 
 class MainActivity : ComponentActivity() {
@@ -56,6 +57,7 @@ class MainActivity : ComponentActivity() {
         val store = Store.get(this)
         savedInstanceState?.getString("editing")?.let { screen.value = Screen.Edit(it) }
         handle(intent)
+        Updater.checkIfDue(this)
 
         setContent {
             PeelTheme {
@@ -73,7 +75,7 @@ class MainActivity : ComponentActivity() {
                 // Glass paints a soft pastel wash behind the see-through notes.
                 Box(
                     Modifier.fillMaxSize().let {
-                        if (look.glass) it.background(androidx.compose.ui.graphics.Brush.linearGradient(GlassWash)) else it
+                        if (look.glass) it.background(androidx.compose.ui.graphics.Brush.linearGradient(if (look.dark) local.peel.android.ui.GlassWashDark else GlassWash)) else it
                     },
                 ) {
                     when (val s = screen.value) {
@@ -88,6 +90,7 @@ class MainActivity : ComponentActivity() {
                                 screen.value = Screen.Edit(note.id)
                             },
                             onSync = { screen.value = Screen.Sync },
+                            onSettings = { screen.value = Screen.Settings },
                         )
                         is Screen.Edit -> NoteScreen(
                             store, s.id,
@@ -101,6 +104,7 @@ class MainActivity : ComponentActivity() {
                             },
                         )
                         Screen.Sync -> SyncScreen(status) { screen.value = Screen.Home }
+                        Screen.Settings -> local.peel.android.ui.SettingsScreen(status, onSync = { screen.value = Screen.Sync }) { screen.value = Screen.Home }
                     }
                     SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 90.dp)) { data ->
                         Snackbar(data, containerColor = Ink, contentColor = local.peel.android.ui.CreamSolid, actionColor = NoteColor.BLUSH.edge,
@@ -114,6 +118,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handle(intent)
+        Updater.checkIfDue(this)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

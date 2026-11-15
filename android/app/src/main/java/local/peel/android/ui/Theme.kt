@@ -57,8 +57,7 @@ object PeelType {
 @Composable
 fun PeelTheme(content: @Composable () -> Unit) {
     val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
-    val dark = Prefs.isDark(systemDark)
-    val look = Look(dark = dark, glass = !dark && (Prefs.theme.value == ThemeMode.GLASS || Prefs.theme.value == ThemeMode.AUTO))
+    val look = Prefs.look(systemDark)
     MaterialTheme(
         colorScheme = if (look.dark) androidx.compose.material3.darkColorScheme(
             primary = NoteColor.Heart,

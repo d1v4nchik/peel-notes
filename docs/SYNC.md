@@ -1,4 +1,4 @@
-# Peel phone sync (protocol v1)
+# Peel phone sync (protocol v1.1)
 
 Peel on Android syncs with Peel on the Mac over the home Wi-Fi. No accounts, no cloud.
 The Mac is the hub: it owns `notes.json`, runs a small HTTP server, and merges what phones send.
@@ -128,8 +128,19 @@ New notes made on the phone arrive with `isOpen: true, pinned: true, saved: fals
 They pop up on the Mac's desktop as a fresh sticky, like one you just jotted. Place them where a new sticky would go.
 The phone never sends notes that are blank (Peel drops unsaved blank notes anyway).
 
-Pictures: the Mac adds an `images` list next to each note (§7) with **every** picture file the note uses: `image`
-plus whatever inline pictures end up being. That way the phone never has to understand the inline-picture syntax
+Videos (protocol v1.1): a note may have an `embed` field:
+
+```json
+"embed": { "kind": "youtube" | "instagram" | "tiktok" | "video", "url": "https://…", "title": "…", "file": "<UUID>.mp4" }
+```
+
+- `youtube` / `instagram` / `tiktok`: `url` is the link (also in `source`). The note's `image` is the video's thumbnail.
+  These can always be worked out again from `source`, so a Mac that drops the field loses nothing important.
+- `video`: a video file kept in the pictures folder (`file`, `.mp4`/`.mov`/`.m4v`/`.webm`), with a still frame as `image`.
+  **The Mac must keep this field** (decode and re‑encode it), or the video falls off the note.
+
+Pictures: the Mac adds an `images` list next to each note (§7) with **every** file the note uses: `image`,
+`embed.file`, plus whatever inline pictures end up being. That way the phone never has to understand the inline-picture syntax
 to fetch the files. File names are treated as immutable: a given name always has the same bytes.
 
 ## 7. Change tracking on the Mac (the ledger)
@@ -220,7 +231,7 @@ For each **delete** `d`:
 |---|---|---|
 | `/v1/wait` | `{"since": 45}` | Long‑poll: answer `{"seq": n}` as soon as `seq > since`, or after 25 s with the current seq. The phone uses this while the app is open, so Mac edits show up live. |
 | `/v1/image/get` | `{"name": "A1B2….png"}` | `{"name": "…", "data": "<base64 PNG/JPEG bytes>"}`, or `404 missing` |
-| `/v1/image/put` | `{"name": "…", "data": "<base64>"}` | `{}`. Write to `images/<name>` if it doesn't exist. Names are `<UUID>.png` or `.jpg`. Reject anything with `/`, `..`, or other extensions (`400 bad-request`). Phones upload pictures **before** the sync that references them. |
+| `/v1/image/put` | `{"name": "…", "data": "<base64>"}` | `{}`. Write to `images/<name>` if it doesn't exist. Names are `<UUID>` + `.png`, `.jpg`, `.mp4`, `.mov`, `.m4v` or `.webm`. Reject anything with `/`, `..`, or other extensions (`400 bad-request`). Phones upload files **before** the sync that references them. Videos over ~28 MB stay on the phone (the 40 MB body limit, after Base64). |
 | `/v1/unpair` | `{}` | `{}`. Forget the phone (the phone forgets the Mac too). |
 
 `sweepOrphanImages` must not delete a picture that arrived in the last few minutes but whose note hasn't synced yet.

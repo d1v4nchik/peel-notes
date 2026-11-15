@@ -4,7 +4,7 @@
 
 **Soft little sticky notes for Mac and Android, kept in sync over your own Wi‑Fi.**
 
-Pastel papers · round checkboxes · highlighter pens · recipes that scale · home‑screen widgets · no accounts, no cloud
+Pastel papers · round checkboxes · highlighter pens · recipes that scale · clip anything · videos in notes · widgets · no accounts, no cloud
 
 [**⬇ Download for Android (Peel.apk)**](https://github.com/d1v4nchik/peel-notes/releases/latest/download/Peel.apk) ·
 [All releases](https://github.com/d1v4nchik/peel-notes/releases) ·
@@ -12,10 +12,10 @@ Peel for Mac: *coming to Releases soon*
 
 <br>
 
-<img src="docs/screenshots/home.png" width="200" alt="Your notes, in the Glass theme">&nbsp;
+<img src="docs/screenshots/home.png" width="200" alt="Your notes, in the Glass style">&nbsp;
 <img src="docs/screenshots/editor.png" width="200" alt="Editing a note">&nbsp;
 <img src="docs/screenshots/recipe.png" width="200" alt="A recipe, scaled for 4 people">&nbsp;
-<img src="docs/screenshots/widgets.png" width="200" alt="Home-screen widgets">
+<img src="docs/screenshots/video.png" width="200" alt="A video playing inside a note">
 
 </div>
 
@@ -24,11 +24,13 @@ Peel for Mac: *coming to Releases soon*
 ## Contents
 
 - [What Peel is](#what-peel-is)
-- [Install](#install)
+- [Install and update](#install-and-update)
 - [Writing notes: the formatting guide](#writing-notes-the-formatting-guide)
+- [Clip anything: Share → Peel](#clip-anything-share--peel)
+- [Videos in notes](#videos-in-notes)
 - [Recipes](#recipes)
 - [Tags](#tags)
-- [Make it yours: settings](#make-it-yours-settings)
+- [Settings](#settings)
 - [Widgets](#widgets)
 - [Sync between Mac and phone](#sync-between-mac-and-phone)
 - [Build it yourself](#build-it-yourself)
@@ -41,16 +43,20 @@ You type plain text with a few light symbols, and Peel styles it as you go: `☐
 `**bold**` turns bold, and the stars disappear.
 
 - **On the Mac** your notes float on the desktop as stickies, always on top, and tuck into a saved list.
-- **On Android** they live in a calm grid, with widgets on your home screen.
+- **On Android** they live in a calm, frosted grid, with widgets on your home screen.
 - **Between them** they sync directly over your home Wi‑Fi. Nothing goes through a server, and there's no account to make.
 
-## Install
+## Install and update
 
 ### Android
 
-1. On your phone, open [**Peel.apk**](https://github.com/d1v4nchik/peel-notes/releases/latest/download/Peel.apk) (or the latest release).
+1. On your phone, open [**Peel.apk**](https://github.com/d1v4nchik/peel-notes/releases/latest/download/Peel.apk).
 2. Tap the downloaded file. If Android asks, allow **Install unknown apps** for your browser (once).
-3. Open Peel. To sync, tap the pill at the top right → your Mac → check the code → **Yes, pair**.
+3. Open Peel. To sync, tap the pill at the top → your Mac → check the code → **Yes, pair**.
+
+**Updates come to you.** Peel checks this repo's releases once a day (Settings → Updates → *Check every day*).
+When there's a new version you'll see a little "Peel 1.2 is ready · Update" banner. Tap it, and Android asks you to confirm the install.
+The first time, Android also asks you to allow installs from Peel.
 
 Works on Android 8.0 and newer.
 
@@ -58,7 +64,7 @@ Works on Android 8.0 and newer.
 
 Peel for Mac will be published here as **Peel.dmg** in the next release.
 Open the DMG, drag Peel to Applications, then right‑click it → **Open** the first time
-(it isn't signed with an Apple developer certificate, so macOS asks once).
+(it isn't signed with an Apple developer certificate, so macOS asks once). It will update itself from this page too.
 
 ## Writing notes: the formatting guide
 
@@ -117,9 +123,30 @@ It's drawn as a rounded grid with a tinted header, and on Android you can edit e
 **Butter**, **Peach**, **Blush**, **Mint**, **Sky**, **Lilac**, and **Notes**: clean white paper with golden accents.
 Ticked boxes, bullets and numbers pick up a deeper shade of the note's colour.
 
-### Pictures
+## Clip anything: Share → Peel
 
-Add a picture to any note (⋮ → *Add a picture* on Android). It shows at the top of the note and syncs with it.
+From any app, tap **Share → Peel**. A small card says *Clipping…* and then *Saved to Peel ✓*, without leaving the app you're in.
+
+<img src="docs/screenshots/clip.png" width="200" align="right" alt="Saved to Peel">
+
+| You share | You get |
+|---|---|
+| a **recipe page** (almost every recipe site) | a real Peel recipe: title, servings, time, ingredients as checkboxes, numbered steps, and the dish's photo |
+| a **YouTube**, **Instagram** or **TikTok** link | a note with the video, its title and caption. If the caption is a recipe, it becomes one, video included |
+| any other **web page** | a note with the page's title, summary, picture and link |
+| **text** (a recipe someone texted you, a list…) | a note, turned into a recipe automatically if it is one |
+| **pictures** or **screenshots** | a note per picture |
+| a **video** from your gallery | a note that plays it |
+
+Already have a note with a recipe pasted in? ⋮ → **Turn into a recipe**.
+
+<br clear="right">
+
+## Videos in notes
+
+Video notes show the thumbnail with a ▶ button. Tap it and the video plays right inside the note
+(YouTube, Instagram reels and posts, TikTok, or a video file), or choose *Open in YouTube/Instagram/TikTok*.
+They get a 🎬 video tag, so you can find them all in one tap.
 
 ## Recipes
 
@@ -136,7 +163,7 @@ Banana bread
 1. Mash the bananas…
 ```
 
-On Android, any note with the 🍳 **recipe** tag, a `Serves 4` line or an `Ingredients` heading gets a little recipe panel:
+Any note with the 🍳 **recipe** tag, a `Serves 4` line or an `Ingredients` heading gets a little recipe panel:
 
 - **Cooking for − 4 +** rescales every amount for the number of people you're cooking for:
   `250 g flour` → `375 g` for 6, `750 g` → `1.5 kg`, `½ tsp` → `1 tsp`, `1 cup` → `1½ cups`, `2–3 eggs` → `4–6 eggs`.
@@ -146,35 +173,33 @@ On Android, any note with the 🍳 **recipe** tag, a `Serves 4` line or an `Ingr
   Set the amount with − / + and pick a unit (g, kg, ml, l, tsp, tbsp, cup, pinch, cloves, slices, handful, oz, lb).
 - **Untick all** resets the list for next time.
 
-Start a new one from the **+** button: hold it and choose **Recipe**.
+Start one from the **+** button (hold it → **Recipe**), clip one from the web or Instagram, or convert any note.
 
 ## Tags
 
-Tags are coloured chips with an emoji: ⭐ important, 💡 idea, 💼 work, 🏠 home, 🛒 shopping, 💌 personal, and any you make.
+Tags are coloured chips with an emoji: ⭐ important, 💡 idea, 💼 work, 🏠 home, 🛒 shopping, 💌 personal, 🍳 recipe, and any you make.
 Tap the tag icon on a note to add some. **Hold a tag** to rename it, recolour it, change its emoji, or delete it.
-Peel also adds a few by itself: 🌐 web (clipped pages), 📸 screenshot, 🖼 picture, ✅ to‑do (has open checkboxes).
+Peel also adds a few by itself: 🌐 web, 🎬 video, 📸 screenshot, 🖼 picture, ✅ to‑do.
 Filter your notes by tapping a tag along the top.
 
-## Make it yours: settings
+## Settings
 
-The same choices as Peel on the Mac (tap the sync pill → **Settings**):
+Tap the ⚙ next to the sync pill. The same choices as Peel on the Mac, in groups:
 
-| Setting | Options |
+| Group | Settings |
 |---|---|
-| **Theme** | **Glass** (frosted, see‑through notes over a soft wash), **Sticky** (full colour paper), **Midnight** (dark plum paper, pastel ink), **Auto** (Glass by day, Midnight at night) |
-| **Font** | Rounded · Handwritten · Chalkboard · Marker · Typewriter · Bookish |
-| **Text size** | S · M · L · XL |
-| **Paper** | Plain · Dots · Grid |
-| **Note size** | Small (3 per row) · Medium (2) · Large (1) |
-| **Sort notes by** | Recently edited · Newest first · Title A–Z · Colour |
-| **Format bar** | While typing · Always · Never |
-| **New notes start as** | any paper colour |
+| **Appearance** | **Style**: Glass (frosted, see‑through notes) or Sticky (full colour paper) · **Light or dark**: Auto (follows your phone), Light, Dark · **Font**: Rounded, Handwritten, Chalkboard, Marker, Typewriter, Bookish · **Text size**: S–XL · **Paper**: plain, dots, grid |
+| **Notes** | note size (cards per row) · sort (recently edited, newest, title A–Z, colour) · the colour new notes start as |
+| **Editing** | when the format bar shows: while typing, always, never |
+| **Sync** | pairing with your Mac |
+| **Updates** | check every day · check now |
 
-The widgets follow the theme too.
+Glass in the dark is a deep frosted glass, and Sticky in the dark is the Mac's *Midnight*. The widgets follow along.
 
 <p align="center">
 <img src="docs/screenshots/settings.png" width="200" alt="Settings">&nbsp;
-<img src="docs/screenshots/midnight.png" width="200" alt="Midnight theme">
+<img src="docs/screenshots/dark.png" width="200" alt="Dark glass">&nbsp;
+<img src="docs/screenshots/widgets.png" width="200" alt="Widgets">
 </p>
 
 ## Widgets
@@ -189,6 +214,7 @@ The widgets follow the theme too.
   After that everything is encrypted with a key only your two devices know.
 - **Each note merges separately.** If you tick a box on your phone while editing another line on the Mac, both changes are kept.
   If you both rewrote the same line, nothing is lost: you get a copy marked 📱.
+- **Pictures and videos travel too** (videos up to about 28 MB).
 - **Live while open**, a couple of seconds after you edit, right after a widget tick, and every 15 minutes in the background on Wi‑Fi.
 - **Away from home** your phone keeps working on its own copy and catches up when you're back.
 
@@ -204,8 +230,10 @@ Needs JDK 17 and the Android SDK (platform 35):
 ```bash
 cd android
 ./gradlew assembleRelease        # → app/build/outputs/apk/release/app-release.apk
-./gradlew testDebugUnitTest      # markup and recipe tests
+./gradlew testDebugUnitTest      # markup, recipes, importing, video links, versions
 ```
+
+Updates install over the old app only if they're signed with the same key, so keep the signing key you build releases with.
 
 Try sync without a Mac using the stand‑in server (it works on its own copy of the notes):
 
@@ -223,11 +251,13 @@ The Mac app's source and a `build.sh` that needs only the Xcode Command Line Too
 ```
 android/                 Kotlin + Jetpack Compose app
   app/src/main/java/local/peel/android/
-    model/               notes (kept as raw JSON, so new fields survive), markup rules, colours, recipes
+    model/               notes (kept as raw JSON, so new fields survive), markup, colours, recipes and importing, video links
     data/                notes, tags, pictures and sync bookkeeping on the phone
+    clip/                Share → Peel: the clipper and its little card
     sync/                encryption, Bonjour discovery, pairing, the sync loop
-    ui/                  home grid, note editor, recipe panel, settings, pairing
+    ui/                  home grid, note editor, recipe panel, video player, settings, pairing
     widget/              home-screen widgets (Glance)
+    Updater.kt           checks this repo's releases for a newer Peel.apk
   tools/                 mock Mac server, protocol test, demo notes
 docs/
   SYNC.md                the Mac ↔ phone sync protocol

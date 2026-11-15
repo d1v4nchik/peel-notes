@@ -61,7 +61,8 @@ import local.peel.android.model.Tables
 import local.peel.android.ui.Look
 import local.peel.android.ui.Night
 import local.peel.android.ui.Prefs
-import local.peel.android.ui.ThemeMode
+import local.peel.android.ui.StyleChoice
+import local.peel.android.ui.Appearance
 import local.peel.android.ui.inkFor
 import local.peel.android.ui.paperFor
 import local.peel.android.ui.popFor
@@ -87,11 +88,13 @@ object Widgets {
 private fun cp(color: Color) = ColorProvider(color)
 
 /** A colour that follows Peel's theme: Midnight, Glass, Sticky, or Auto (light by day, Midnight at night). */
-private fun themed(make: (Look) -> Color): ColorProvider = when (Prefs.theme.value) {
-    ThemeMode.MIDNIGHT -> ColorProvider(make(Look(dark = true)))
-    ThemeMode.GLASS -> ColorProvider(make(Look(glass = true)))
-    ThemeMode.AUTO -> androidx.glance.color.ColorProvider(day = make(Look(glass = true)), night = make(Look(dark = true)))
-    ThemeMode.STICKY -> ColorProvider(make(Look()))
+private fun themed(make: (Look) -> Color): ColorProvider {
+    val glass = Prefs.style.value == StyleChoice.GLASS
+    return when (Prefs.appearance.value) {
+        Appearance.DARK -> ColorProvider(make(Look(dark = true, glass = glass)))
+        Appearance.LIGHT -> ColorProvider(make(Look(glass = glass)))
+        Appearance.AUTO -> androidx.glance.color.ColorProvider(day = make(Look(glass = glass)), night = make(Look(dark = true, glass = glass)))
+    }
 }
 
 private val inkText = NoteColor.Ink
@@ -279,7 +282,7 @@ class QuickNoteWidget : GlanceAppWidget() {
             val wide = LocalSize.current.width > 200.dp
             Column(
                 GlanceModifier.fillMaxSize()
-                    .background(ImageProvider(R.drawable.wg_card), colorFilter = ColorFilter.tint(themed { if (it.dark) Night.chrome else if (it.glass) Color.White.copy(alpha = 0.6f) else NoteColor.Cream }))
+                    .background(ImageProvider(R.drawable.wg_card), colorFilter = ColorFilter.tint(themed { if (it.glass) (if (it.dark) Night.base.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.6f)) else if (it.dark) Night.chrome else NoteColor.Cream }))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalAlignment = Alignment.CenterHorizontally,

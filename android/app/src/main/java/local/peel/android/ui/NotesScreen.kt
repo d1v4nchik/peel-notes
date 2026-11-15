@@ -50,6 +50,9 @@ import androidx.compose.ui.unit.sp
 import local.peel.android.data.Store
 import local.peel.android.model.Markup
 import local.peel.android.model.Note
+import local.peel.android.model.embed
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.PlayArrow
 import local.peel.android.model.NoteColor
 import local.peel.android.sync.SyncStatus
 import java.text.DateFormat
@@ -64,6 +67,7 @@ fun NotesScreen(
     onNew: (NoteColor) -> Unit,
     onNewRecipe: () -> Unit,
     onSync: () -> Unit,
+    onSettings: () -> Unit,
 ) {
     val notes by store.notes.collectAsState()
     val library by store.tags.collectAsState()
@@ -101,7 +105,14 @@ fun NotesScreen(
                         Text("Peel", style = PeelType.title.copy(fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = Ink))
                         Spacer(Modifier.weight(1f))
                         SyncPill(status, onSync)
+                        Gap(8.dp)
+                        Box(
+                            Modifier.size(36.dp).clip(RoundedCornerShape(50)).background(CardColor).glassEdge(RoundedCornerShape(50))
+                                .clickable(onClick = onSettings),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(androidx.compose.material.icons.Icons.Rounded.Settings, "Settings", tint = Ink.copy(alpha = 0.75f), modifier = Modifier.size(19.dp)) }
                     }
+                    UpdateBanner()
                     Spacer(Modifier.height(12.dp))
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(CardColor)
@@ -262,7 +273,15 @@ fun NoteCard(store: Store, note: Note, onClick: () -> Unit) {
     ) {
         Box(Modifier.fillMaxWidth().height(if (LocalLook.current.glass) 4.dp else 7.dp).background(color.stripC))
         Column(Modifier.padding(horizontal = 13.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            note.image?.let { NoteImage(store.imageFile(it), maxHeight = 130) }
+            note.image?.let {
+                Box(contentAlignment = Alignment.Center) {
+                    NoteImage(store.imageFile(it), maxHeight = 130)
+                    if (note.embed != null) Box(
+                        Modifier.padding(bottom = 10.dp).size(34.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.85f)),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(androidx.compose.material.icons.Icons.Rounded.PlayArrow, null, tint = Color(0xFF2B2228), modifier = Modifier.size(22.dp)) }
+                }
+            }
             Text(
                 Markup.styled(Markup.line(note.text.substringBefore('\n')).content, Ink, bodyIsBold = true).text.takeIf { it.isNotEmpty() }
                     ?: androidx.compose.ui.text.AnnotatedString(note.title),
@@ -288,6 +307,34 @@ fun NoteCard(store: Store, note: Note, onClick: () -> Unit) {
                 DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date.from(note.updatedAt)),
                 style = PeelType.small.copy(fontSize = 10.5.sp, color = Ink.copy(alpha = 0.35f)),
             )
+        }
+    }
+}
+
+/** "Peel 1.1 is ready" when there's an update waiting on GitHub. */
+@Composable
+private fun UpdateBanner() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val state by local.peel.android.Updater.state.collectAsState()
+    val text = when (val u = state) {
+        is local.peel.android.UpdateState.Available -> "Peel ${u.version} is ready"
+        is local.peel.android.UpdateState.Downloading -> "Downloading Peel ${u.version}… ${(u.progress * 100).toInt()}%"
+        is local.peel.android.UpdateState.Ready -> "Peel ${u.version} is downloaded"
+        else -> return
+    }
+    Spacer(Modifier.height(10.dp))
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(CardColor).glassEdge(RoundedCornerShape(50))
+            .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(NoteColor.Heart))
+        Gap(9.dp)
+        Text(text, style = PeelType.small.copy(fontWeight = FontWeight.SemiBold, color = Ink), modifier = Modifier.weight(1f))
+        when (val u = state) {
+            is local.peel.android.UpdateState.Available -> PillButton("Update", NoteColor.Heart, Color.White) { local.peel.android.Updater.download(context) }
+            is local.peel.android.UpdateState.Ready -> PillButton("Install", NoteColor.Heart, Color.White) { local.peel.android.Updater.install(context, u.file) }
+            else -> {}
         }
     }
 }

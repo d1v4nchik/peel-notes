@@ -19,16 +19,16 @@ import local.peel.android.model.NoteColor
 
 // MARK: - The same choices as Peel's Settings on the Mac
 
-enum class ThemeMode(val label: String, val emoji: String) {
-    /** Glass by day, Midnight at night (follows the phone). */
-    AUTO("Auto", "✨"),
-    /** Coloured paper, like real stickies. */
-    STICKY("Sticky", "🗒"),
+/** How notes are drawn (the Mac's themes; Midnight is Sticky in the dark). */
+enum class StyleChoice(val label: String) {
     /** See-through frosted paper, tinted with the note's colour. */
-    GLASS("Glass", "🫧"),
-    /** Dark notes with pastel ink. */
-    MIDNIGHT("Midnight", "🌙"),
+    GLASS("Glass"),
+    /** Coloured paper, like real stickies. */
+    STICKY("Sticky"),
 }
+
+/** Light or dark, or whatever the phone is set to. */
+enum class Appearance(val label: String) { AUTO("Auto"), LIGHT("Light"), DARK("Dark") }
 
 enum class FontChoice(val label: String) {
     ROUNDED("Rounded"), HANDWRITTEN("Handwritten"), CHALKBOARD("Chalkboard"),
@@ -54,6 +54,7 @@ enum class TextSizeChoice(val label: String, val scale: Float) { SMALL("S", 0.88
 enum class PaperPattern(val label: String) { PLAIN("Plain"), DOTS("Dots"), GRID("Grid") }
 enum class SortChoice(val label: String) { EDITED("Recently edited"), CREATED("Newest first"), TITLE("Title A–Z"), COLOR("Colour") }
 enum class FormatBarMode(val label: String) { EDITING("While typing"), ALWAYS("Always"), NEVER("Never") }
+enum class OnOff(val label: String) { ON("On"), OFF("Off") }
 enum class NoteSizeChoice(val label: String, val columns: Int) { SMALL("Small", 3), MEDIUM("Medium", 2), LARGE("Large", 1) }
 
 /** Your look and feel, kept on the phone (each device can have its own, like the Mac). */
@@ -61,7 +62,10 @@ object Prefs {
     private const val FILE = "peel-look"
     private var context: Context? = null
 
-    val theme = mutableStateOf(ThemeMode.GLASS)
+    val style = mutableStateOf(StyleChoice.GLASS)
+    val appearance = mutableStateOf(Appearance.AUTO)
+    /** Look for a new version on GitHub once a day. */
+    val autoUpdate = mutableStateOf(OnOff.ON)
     val font = mutableStateOf(FontChoice.ROUNDED)
     val textSize = mutableStateOf(TextSizeChoice.MEDIUM)
     val pattern = mutableStateOf(PaperPattern.PLAIN)
@@ -77,7 +81,14 @@ object Prefs {
         fun <T : Enum<T>> read(state: MutableState<T>, key: String, values: Array<T>) {
             p.getString(key, null)?.let { saved -> values.firstOrNull { it.name == saved }?.let { state.value = it } }
         }
-        read(theme, "theme", ThemeMode.entries.toTypedArray())
+        read(style, "style", StyleChoice.entries.toTypedArray())
+        read(appearance, "appearance", Appearance.entries.toTypedArray())
+        read(autoUpdate, "autoUpdate", OnOff.entries.toTypedArray())
+        // Older versions had one "theme" setting.
+        when (p.getString("theme", null)) {
+            "MIDNIGHT" -> { if (!p.contains("style")) style.value = StyleChoice.STICKY; if (!p.contains("appearance")) appearance.value = Appearance.DARK }
+            "STICKY" -> if (!p.contains("style")) style.value = StyleChoice.STICKY
+        }
         read(font, "font", FontChoice.entries.toTypedArray())
         read(textSize, "textSize", TextSizeChoice.entries.toTypedArray())
         read(pattern, "pattern", PaperPattern.entries.toTypedArray())
@@ -91,22 +102,24 @@ object Prefs {
     fun <T : Enum<T>> set(state: MutableState<T>, value: T) {
         state.value = value
         val key = when (state) {
-            theme -> "theme"; font -> "font"; textSize -> "textSize"; pattern -> "pattern"; sort -> "sort"
+            style -> "style"; appearance -> "appearance"; autoUpdate -> "autoUpdate"; font -> "font"; textSize -> "textSize"; pattern -> "pattern"; sort -> "sort"
             formatBar -> "formatBar"; noteSize -> "noteSize"; newColor -> "newColor"; pen -> "pen"; else -> return
         }
         context?.getSharedPreferences(FILE, Context.MODE_PRIVATE)?.edit()?.putString(key, value.name)?.apply()
         // Widgets wear the theme too.
-        if (key == "theme") context?.let { ctx ->
+        if (key == "style" || key == "appearance") context?.let { ctx ->
             kotlinx.coroutines.MainScope().launch { local.peel.android.widget.Widgets.refreshAll(ctx) }
         }
     }
 
-    /** Midnight right now? (Auto follows the phone's dark mode.) */
-    fun isDark(systemDark: Boolean) = when (theme.value) {
-        ThemeMode.MIDNIGHT -> true
-        ThemeMode.AUTO -> systemDark
-        else -> false
+    /** Dark right now? (Auto follows the phone's dark mode.) */
+    fun isDark(systemDark: Boolean) = when (appearance.value) {
+        Appearance.DARK -> true
+        Appearance.LIGHT -> false
+        Appearance.AUTO -> systemDark
     }
+
+    fun look(systemDark: Boolean) = Look(dark = isDark(systemDark), glass = style.value == StyleChoice.GLASS)
 }
 
 // MARK: - Colours for the current theme
@@ -125,12 +138,14 @@ object Night {
 }
 
 fun NoteColor.paperFor(look: Look) = when {
+    look.dark && look.glass -> lerp(Night.base, edge, if (this == NoteColor.PAPER) 0.06f else 0.16f).copy(alpha = 0.72f)
     look.dark -> lerp(Night.base, edge, 0.10f)
     look.glass -> lerp(Color.White, paper, if (this == NoteColor.PAPER) 0.3f else 0.78f).copy(alpha = 0.7f)
     else -> paper
 }
 
 fun NoteColor.stripFor(look: Look) = when {
+    look.dark && look.glass -> edge.copy(alpha = 0.22f)
     look.dark -> lerp(paperFor(look), edge, 0.16f)
     look.glass -> edge.copy(alpha = if (this == NoteColor.PAPER) 0.22f else 0.38f)
     else -> strip
@@ -154,8 +169,8 @@ val Ink: Color @Composable @ReadOnlyComposable get() = inkFor(LocalLook.current)
 val Cream: Color
     @Composable @ReadOnlyComposable get() = LocalLook.current.let {
         when {
-            it.dark -> Night.chrome
             it.glass -> Color.Transparent
+            it.dark -> Night.chrome
             else -> NoteColor.Cream
         }
     }
@@ -167,6 +182,7 @@ val CreamSolid: Color @Composable @ReadOnlyComposable get() = if (LocalLook.curr
 val CardColor: Color
     @Composable @ReadOnlyComposable get() = LocalLook.current.let {
         when {
+            it.dark && it.glass -> Color.White.copy(alpha = 0.08f)
             it.dark -> Night.card
             it.glass -> Color.White.copy(alpha = 0.62f)
             else -> Color.White
@@ -180,11 +196,15 @@ fun chipColors(pair: Pair<Color, Color>, dark: Boolean): Pair<Color, Color> =
 /** The soft pastel wash behind everything in the glass theme. */
 val GlassWash = listOf(Color(0xFFF8F1EE), Color(0xFFF2EEF8), Color(0xFFECF2F6), Color(0xFFF1F5EE))
 
+/** The same wash at night: deep plum into ink-blue. */
+val GlassWashDark = listOf(Color(0xFF1B1720), Color(0xFF1C1A26), Color(0xFF151A22), Color(0xFF191A1D))
+
 /** The thin bright rim that makes glass read as glass (and a faint one in Midnight). */
 @Composable
 fun androidx.compose.ui.Modifier.glassEdge(shape: androidx.compose.ui.graphics.Shape): androidx.compose.ui.Modifier {
     val look = LocalLook.current
     return when {
+        look.glass && look.dark -> this.then(androidx.compose.ui.Modifier.border(1.dp, Color.White.copy(alpha = 0.12f), shape))
         look.glass -> this.then(androidx.compose.ui.Modifier.border(1.dp, Color.White.copy(alpha = 0.75f), shape))
         look.dark -> this.then(androidx.compose.ui.Modifier.border(1.dp, Color.White.copy(alpha = 0.06f), shape))
         else -> this

@@ -4,4 +4,5 @@
     <string name="widget_note_description">A note with checkboxes you can tick</string>
     <string name="widget_quick">New Peel note</string>
     <string name="widget_quick_description">Start a note in any colour</string>
+    <string name="clip_label">Peel</string>
 </resources>

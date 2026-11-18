@@ -117,20 +117,45 @@ private fun Pairing(context: android.content.Context, onPaired: () -> Unit) {
     val found = remember { mutableStateListOf<FoundMac>() }
     var address by remember { mutableStateOf("") }
 
+    var slow by remember { mutableStateOf(false) }
+
     LaunchedEffect(step is PairStep.Looking) {
         if (step !is PairStep.Looking) return@LaunchedEffect
-        Discovery(context).macs().collect { mac -> if (found.none { it.id == mac.id && it.host == mac.host }) found += mac }
+        slow = false
+        // The Mac we saw last time shows up straight away, checked while Bonjour looks around.
+        SyncManager.lastSeen?.let { seen ->
+            launch {
+                val hello = SyncManager.hello(seen.host, seen.port)
+                if (hello != null && found.none { it.host == seen.host }) found.add(0, seen.copy(id = hello.macId, name = hello.name))
+            }
+        }
+        launch { kotlinx.coroutines.delay(8_000); if (found.isEmpty()) slow = true }
+        Discovery(context).macs().collect { mac ->
+            if (found.none { it.host == mac.host && it.port == mac.port }) found += mac
+        }
+    }
+
+    val unreachable = { name: String ->
+        "Couldn't reach $name. Guest and school Wi‑Fi often stop devices from talking to each other. " +
+            "Try your home Wi‑Fi or your phone's hotspot, or type the Mac's address below."
     }
 
     fun start(mac: FoundMac) {
         step = PairStep.Starting(mac)
         scope.launch {
-            step = try {
-                PairStep.Code(SyncManager.beginPairing(mac))
-            } catch (e: SyncError.NotPairing) {
-                PairStep.Failed("On your Mac, open Peel's Settings → Phone → Pair a phone…, then try again.")
-            } catch (e: Exception) {
-                PairStep.Failed("Couldn't reach Peel on that Mac. Is Phone sync turned on in Peel's Settings?")
+            val hello = SyncManager.hello(mac.host, mac.port)
+            step = when {
+                hello == null -> PairStep.Failed(unreachable(mac.name))
+                !hello.pairing -> PairStep.Failed("On your Mac: Peel Settings › Phone › turn on sync. Then tap Try again.")
+                else -> try {
+                    kotlinx.coroutines.withTimeout(15_000) { PairStep.Code(SyncManager.beginPairing(mac)) }
+                } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                    PairStep.Failed(unreachable(mac.name))
+                } catch (e: SyncError.NotPairing) {
+                    PairStep.Failed("On your Mac: Peel Settings › Phone › turn on sync. Then tap Try again.")
+                } catch (e: Exception) {
+                    PairStep.Failed(unreachable(mac.name))
+                }
             }
         }
     }
@@ -145,7 +170,9 @@ private fun Pairing(context: android.content.Context, onPaired: () -> Unit) {
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "On your Mac: Peel Settings → Phone → turn on sync, then click Pair a phone…",
+                    if (slow) "Taking a while… Make sure Peel is open on your Mac with Settings › Phone › sync on, and that both are on the same Wi‑Fi. " +
+                        "Guest and school networks often hide devices from each other; type the Mac's address below instead."
+                    else "On your Mac: Peel Settings › Phone › turn on sync.",
                     style = PeelType.small.copy(color = Ink.copy(alpha = 0.55f)),
                 )
                 found.forEach { mac ->
@@ -186,8 +213,8 @@ private fun Pairing(context: android.content.Context, onPaired: () -> Unit) {
                         val port = address.substringAfterLast(':', "").toIntOrNull() ?: return@PillButton
                         scope.launch {
                             val hello = SyncManager.hello(host, port)
-                            if (hello == null) step = PairStep.Failed("Nothing answered at $address.")
-                            else start(FoundMac(hello.first, hello.second, host, port))
+                            if (hello == null) step = PairStep.Failed(unreachable(address))
+                            else start(FoundMac(hello.macId, hello.name, host, port))
                         }
                     }
                 }

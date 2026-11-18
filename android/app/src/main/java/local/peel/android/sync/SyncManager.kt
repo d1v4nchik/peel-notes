@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.async
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.JsonArray
@@ -124,7 +125,7 @@ object SyncManager {
             for ((note, _, _) in out.changes) {
                 val known = store.sync.images[note.id].orEmpty()
                 // (Video files ride along like pictures; very big ones stay on the phone.)
-                for (name in listOfNotNull(note.image, (note.raw["embed"] as? JsonObject)?.get("file")?.stringOrNull()) - known.toSet()) {
+                for (name in store.filesOf(note) - known.toSet()) {
                     if (!store.hasImage(name) || store.imageFile(name).length() > 28_000_000) continue
                     call(mac, "/v1/image/put", buildJsonObject {
                         put("name", name)
@@ -208,22 +209,45 @@ object SyncManager {
     private fun tagsJson(tags: List<TagInfo>) = Store.json.parseToJsonElement(Store.json.encodeToString(tags))
 
     /** Finds the Mac: first at its last address, then by asking the Wi-Fi. */
-    private suspend fun locate(mac: PairedMac): PairedMac? {
-        if (mac.host.isNotEmpty() && hello(mac.host, mac.port)?.first.equals(mac.macId, ignoreCase = true)) return mac
-        val found = withTimeoutOrNull(6_000) {
-            Discovery(app).macs().firstOrNull { it.id.equals(mac.macId, ignoreCase = true) }
-        } ?: return null
-        pairing.updateAddress(found.host, found.port)
-        return mac.copy(host = found.host, port = found.port)
+    private suspend fun locate(mac: PairedMac): PairedMac? = kotlinx.coroutines.coroutineScope {
+        // Its last address and a Bonjour search run side by side; whichever answers first wins.
+        val direct = async {
+            if (mac.host.isNotEmpty() && hello(mac.host, mac.port)?.macId.equals(mac.macId, ignoreCase = true)) mac else null
+        }
+        val search = async {
+            withTimeoutOrNull(6_000) {
+                Discovery(app).macs().firstOrNull { it.id.equals(mac.macId, ignoreCase = true) }
+            }?.let { found ->
+                pairing.updateAddress(found.host, found.port)
+                mac.copy(host = found.host, port = found.port)
+            }
+        }
+        val winner = kotlinx.coroutines.selects.select<PairedMac?> {
+            direct.onAwait { it ?: search.await() }
+            search.onAwait { it ?: direct.await() }
+        }
+        direct.cancel(); search.cancel()
+        winner
     }
 
-    /** (macId, name) of whatever Peel answers at this address. */
-    suspend fun hello(host: String, port: Int): Pair<String, String>? = runCatching {
-        val r = Http.request(host, port, "/v1/hello", timeoutMs = 2_500)
-        if (r.code != 200) return null
-        val o = Store.json.parseToJsonElement(String(r.body)) as JsonObject
-        (o["macId"]?.stringOrNull() ?: "") to (o["name"]?.stringOrNull() ?: "Mac")
+    data class Hello(val macId: String, val name: String, val pairing: Boolean)
+
+    /** Whatever Peel answers at this address, or null if nothing does within a couple of seconds. */
+    suspend fun hello(host: String, port: Int): Hello? = runCatching {
+        withTimeoutOrNull(3_500) {
+            val r = Http.request(host, port, "/v1/hello", timeoutMs = 2_500)
+            if (r.code != 200) return@withTimeoutOrNull null
+            val o = Store.json.parseToJsonElement(String(r.body)) as JsonObject
+            Hello(
+                o["macId"]?.stringOrNull() ?: "",
+                o["name"]?.stringOrNull() ?: "Mac",
+                (o["pairing"] as? kotlinx.serialization.json.JsonPrimitive)?.content != "false",
+            ).also { pairing.rememberSeen(FoundMac(it.macId, it.name, host, port)) }
+        }
     }.getOrNull()
+
+    /** The last Mac this phone saw on the Wi-Fi (shown straight away next time). */
+    val lastSeen: FoundMac? get() = pairing.lastSeen
 
     private suspend fun call(mac: PairedMac, path: String, body: JsonObject, timeoutMs: Int = 15_000): JsonObject =
         sealedCall(mac.host, mac.port, mac.key, pairing.phoneId, path, body, timeoutMs)

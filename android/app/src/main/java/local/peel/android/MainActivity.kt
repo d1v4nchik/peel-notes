@@ -7,6 +7,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -78,14 +79,23 @@ class MainActivity : ComponentActivity() {
                         if (look.glass) it.background(androidx.compose.ui.graphics.Brush.linearGradient(if (look.dark) local.peel.android.ui.GlassWashDark else GlassWash)) else it
                     },
                 ) {
-                    when (val s = screen.value) {
+                    // Screens slide and fade into each other.
+                    androidx.compose.animation.AnimatedContent(
+                        targetState = screen.value,
+                        transitionSpec = {
+                            val forward = targetState !is Screen.Home
+                            (androidx.compose.animation.slideInHorizontally { w -> if (forward) w / 5 else -w / 5 } + androidx.compose.animation.fadeIn())
+                                .togetherWith(androidx.compose.animation.slideOutHorizontally { w -> if (forward) -w / 8 else w / 8 } + androidx.compose.animation.fadeOut())
+                        },
+                        label = "screens",
+                    ) { s -> when (s) {
                         Screen.Home -> NotesScreen(
                             store, status,
                             onOpen = { screen.value = Screen.Edit(it) },
                             onNew = { color -> screen.value = Screen.Edit(store.create(color).id) },
                             onNewRecipe = {
                                 store.addTag(local.peel.android.model.Recipes.tagInfo)
-                                val note = store.create(NoteColor.PEACH, local.peel.android.model.Recipes.template())
+                                val note = store.create(NoteColor.PEACH, "")
                                 store.update(note.id) { it.withTags(listOf(local.peel.android.model.Recipes.TAG)) }
                                 screen.value = Screen.Edit(note.id)
                             },
@@ -105,7 +115,7 @@ class MainActivity : ComponentActivity() {
                         )
                         Screen.Sync -> SyncScreen(status) { screen.value = Screen.Home }
                         Screen.Settings -> local.peel.android.ui.SettingsScreen(status, onSync = { screen.value = Screen.Sync }) { screen.value = Screen.Home }
-                    }
+                    } }
                     SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 90.dp)) { data ->
                         Snackbar(data, containerColor = Ink, contentColor = local.peel.android.ui.CreamSolid, actionColor = NoteColor.BLUSH.edge,
                             shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp))

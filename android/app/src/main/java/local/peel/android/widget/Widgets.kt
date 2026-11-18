@@ -89,11 +89,11 @@ private fun cp(color: Color) = ColorProvider(color)
 
 /** A colour that follows Peel's theme: Midnight, Glass, Sticky, or Auto (light by day, Midnight at night). */
 private fun themed(make: (Look) -> Color): ColorProvider {
-    val glass = Prefs.style.value == StyleChoice.GLASS
+    val s = Prefs.style.value
     return when (Prefs.appearance.value) {
-        Appearance.DARK -> ColorProvider(make(Look(dark = true, glass = glass)))
-        Appearance.LIGHT -> ColorProvider(make(Look(glass = glass)))
-        Appearance.AUTO -> androidx.glance.color.ColorProvider(day = make(Look(glass = glass)), night = make(Look(dark = true, glass = glass)))
+        Appearance.DARK -> ColorProvider(make(Prefs.lookFor(true, s)))
+        Appearance.LIGHT -> ColorProvider(make(Prefs.lookFor(false, s)))
+        Appearance.AUTO -> androidx.glance.color.ColorProvider(day = make(Prefs.lookFor(false, s)), night = make(Prefs.lookFor(true, s)))
     }
 }
 
@@ -282,7 +282,7 @@ class QuickNoteWidget : GlanceAppWidget() {
             val wide = LocalSize.current.width > 200.dp
             Column(
                 GlanceModifier.fillMaxSize()
-                    .background(ImageProvider(R.drawable.wg_card), colorFilter = ColorFilter.tint(themed { if (it.glass) (if (it.dark) Night.base.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.6f)) else if (it.dark) Night.chrome else NoteColor.Cream }))
+                    .background(ImageProvider(R.drawable.wg_card), colorFilter = ColorFilter.tint(themed { if (it.glass) (if (it.dark) Night.base.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.6f)) else if (it.serious) (if (it.dark) Color(0xFF1C1C1F) else Color.White) else if (it.dark) Night.chrome else NoteColor.Cream }))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalAlignment = Alignment.CenterHorizontally,

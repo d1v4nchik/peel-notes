@@ -1,30 +1,48 @@
 package local.peel.android.model
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.net.URI
 
 /**
- * A video in a note: a YouTube / Instagram / TikTok link, or a video file in Peel's pictures folder.
- * Stored as the note's "embed" field; for links it can always be worked out again from `source`,
- * so a Mac that doesn't know the field yet loses nothing.
+ * A post or video in a note: YouTube / Instagram / TikTok / Pinterest / X / Substack, or a video file.
+ * Stored as the note's "embed" field (see docs/MAC-PARITY.md). For links it can be worked out again from
+ * `source`, so an app that drops the field loses nothing important.
  */
-data class Embed(val kind: Kind, val url: String?, val id: String?, val title: String? = null, val file: String? = null) {
+data class Embed(
+    val kind: Kind,
+    val url: String?,
+    val id: String?,
+    val title: String? = null,
+    val file: String? = null,
+    /** Extra pictures (carousels, multi-photo posts), saved in Peel's pictures folder. */
+    val images: List<String> = emptyList(),
+    val author: String? = null,
+    val caption: String? = null,
+    /** A Substack post's audio (an mp3 address). */
+    val audio: String? = null,
+) {
     enum class Kind(val key: String, val label: String) {
-        YOUTUBE("youtube", "YouTube"), INSTAGRAM("instagram", "Instagram"), TIKTOK("tiktok", "TikTok"), VIDEO("video", "Video");
+        YOUTUBE("youtube", "YouTube"), INSTAGRAM("instagram", "Instagram"), TIKTOK("tiktok", "TikTok"),
+        VIDEO("video", "Video"), PINTEREST("pinterest", "Pinterest"), X("x", "X"), SUBSTACK("substack", "Substack");
         companion object { fun from(key: String?) = entries.firstOrNull { it.key == key } }
     }
 
+    /** Videos that play (Pinterest pins and Substack posts are read, not played). */
+    val playable: Boolean get() = kind in setOf(Kind.YOUTUBE, Kind.INSTAGRAM, Kind.TIKTOK, Kind.VIDEO, Kind.X)
+
     /** True for YouTube Shorts, reels and TikToks: tall videos. */
-    val tall: Boolean get() = kind == Kind.TIKTOK || kind == Kind.INSTAGRAM || url?.contains("/shorts/") == true
+    val tall: Boolean get() = kind == Kind.TIKTOK || kind == Kind.INSTAGRAM || kind == Kind.X || url?.contains("/shorts/") == true
 
     /** The page that plays it inside Peel. */
     val playerUrl: String?
         get() = when (kind) {
             Kind.YOUTUBE -> id?.let { "https://www.youtube.com/embed/$it?playsinline=1&autoplay=1&rel=0" }
-            Kind.INSTAGRAM -> id?.let { "https://www.instagram.com/${if (url?.contains("/reel") == true) "reel" else "p"}/$it/embed/captioned/" }
+            Kind.INSTAGRAM -> id?.let { "https://www.instagram.com/${if (url?.contains("/reel") == true) "reel" else "p"}/$it/embed/" }
             Kind.TIKTOK -> id?.let { "https://www.tiktok.com/embed/v2/$it" }
-            Kind.VIDEO -> null
+            Kind.X -> id?.let { "https://platform.twitter.com/embed/Tweet.html?id=$it&dnt=true" }
+            else -> null
         }
 
     fun toJson(): JsonObject = JsonObject(
@@ -33,6 +51,10 @@ data class Embed(val kind: Kind, val url: String?, val id: String?, val title: S
             url?.let { put("url", JsonPrimitive(it)) }
             title?.let { put("title", JsonPrimitive(it)) }
             file?.let { put("file", JsonPrimitive(it)) }
+            if (images.isNotEmpty()) put("images", JsonArray(images.map { JsonPrimitive(it) }))
+            author?.let { put("author", JsonPrimitive(it)) }
+            caption?.let { put("caption", JsonPrimitive(it)) }
+            audio?.let { put("audio", JsonPrimitive(it)) }
         }
     )
 
@@ -43,12 +65,18 @@ data class Embed(val kind: Kind, val url: String?, val id: String?, val title: S
         )
         private val instagram = Regex("""instagram\.com/(?:[\w.]+/)?(?:p|reel|reels|tv)/([\w-]+)""")
         private val tiktok = Regex("""tiktok\.com/.*?/video/(\d+)""")
+        private val pinterest = Regex("""(?:pinterest\.[a-z.]+/pin/([\w-]+)|pin\.it/([\w-]+))""")
+        private val x = Regex("""(?:x|twitter)\.com/\w+/status(?:es)?/(\d+)""")
+        private val substack = Regex("""https?://([\w-]+)\.substack\.com/p/([\w-]+)""")
 
-        /** Recognises a video link, or null for an ordinary page. */
+        /** Recognises a post or video link, or null for an ordinary page. */
         fun fromUrl(url: String, title: String? = null): Embed? {
             youtube.firstNotNullOfOrNull { it.find(url) }?.let { return Embed(Kind.YOUTUBE, url, it.groupValues[1], title) }
             instagram.find(url)?.let { return Embed(Kind.INSTAGRAM, url, it.groupValues[1], title) }
             tiktok.find(url)?.let { return Embed(Kind.TIKTOK, url, it.groupValues[1], title) }
+            pinterest.find(url)?.let { m -> return Embed(Kind.PINTEREST, url, m.groupValues[1].ifEmpty { m.groupValues[2] }, title) }
+            x.find(url)?.let { return Embed(Kind.X, url, it.groupValues[1], title) }
+            substack.find(url)?.let { return Embed(Kind.SUBSTACK, url, it.groupValues[2], title) }
             return null
         }
 
@@ -59,11 +87,18 @@ data class Embed(val kind: Kind, val url: String?, val id: String?, val title: S
 
         fun of(note: Note): Embed? {
             (note.raw["embed"] as? JsonObject)?.let { o ->
-                val kind = Kind.from(o["kind"]?.stringOrNull())
+                val kind = Kind.from(o["kind"]?.stringOrNull()) ?: return@let
                 val url = o["url"]?.stringOrNull()
-                val title = o["title"]?.stringOrNull()
-                if (kind == Kind.VIDEO) return Embed(Kind.VIDEO, url, null, title, o["file"]?.stringOrNull())
-                url?.let { u -> fromUrl(u, title)?.let { return it } }
+                val parsed = url?.let { fromUrl(it) }
+                return Embed(
+                    kind, url, parsed?.id,
+                    title = o["title"]?.stringOrNull(),
+                    file = o["file"]?.stringOrNull(),
+                    images = (o["images"] as? JsonArray)?.mapNotNull { it.stringOrNull() }.orEmpty(),
+                    author = o["author"]?.stringOrNull(),
+                    caption = o["caption"]?.stringOrNull(),
+                    audio = o["audio"]?.stringOrNull(),
+                )
             }
             return note.source?.let { fromUrl(it) }
         }

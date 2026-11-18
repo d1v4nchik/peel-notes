@@ -28,11 +28,12 @@ The release build is signed with the local debug key so it installs straight awa
 | `model/Markup.kt` | Peel's markup rules (the same as the Mac): lines, inline styles, tables |
 | `model/Colors.kt` | papers, highlighter pens, tag colours |
 | `model/Recipe.kt` | spotting recipes, scaling amounts, the ingredient pantry, and importing recipes from recipe sites and captions |
-| `model/Embed.kt` | recognising YouTube, Instagram and TikTok links, and video files |
-| `clip/` | Share → Peel: turns links, text, pictures and videos into notes |
+| `model/Embed.kt` | recognising YouTube, Instagram, TikTok, Pinterest, X and Substack links, and video files |
+| `model/Kinds.kt` | note icons, books/movies/shows, diary, bucket lists, chord sheets, library shelves |
+| `clip/` | Share → Peel: turns links, text, pictures and videos into notes; book and movie search (`Sources.kt`) |
 | `Updater.kt` | checks the repo's releases for a newer `Peel.apk` and hands it to Android's installer |
 | `data/Store.kt` | notes, tags, pictures and sync bookkeeping on disk |
 | `sync/` | X25519 pairing with a 6‑digit code, AES‑GCM sealing, Bonjour discovery, the sync loop |
-| `ui/` | home grid, line‑by‑line editor, recipe panel, video player, grouped settings, pairing |
+| `ui/` | home grid and shelves, line‑by‑line editor, recipe panel, library and diary headers (`LibraryUi.kt`), embeds, settings, pairing |
 | `widget/` | the note widget (tickable checkboxes) and the quick new‑note widget |
 | `tools/` | `mock_mac.py` (a stand‑in Mac), `test_protocol.py`, demo notes |

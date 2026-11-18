@@ -114,6 +114,18 @@ class Pairing(context: Context) {
         prefs.edit().putString("host", host).putInt("port", port).apply()
     }
 
+    /** The last Mac seen on the Wi-Fi, paired or not. */
+    val lastSeen: FoundMac?
+        get() {
+            val host = prefs.getString("seenHost", null) ?: return null
+            return FoundMac(prefs.getString("seenId", null), prefs.getString("seenName", "Mac")!!, host, prefs.getInt("seenPort", 0))
+        }
+
+    fun rememberSeen(mac: FoundMac) {
+        prefs.edit().putString("seenHost", mac.host).putInt("seenPort", mac.port)
+            .putString("seenId", mac.id).putString("seenName", mac.name).apply()
+    }
+
     var lastSync: Long
         get() = prefs.getLong("lastSync", 0)
         set(value) { prefs.edit().putLong("lastSync", value).apply() }

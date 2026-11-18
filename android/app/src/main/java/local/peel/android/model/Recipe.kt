@@ -22,8 +22,16 @@ object Recipes {
     const val TAG = "recipe"
     val tagInfo = TagInfo(TAG, 1, "🍳")
 
-    private val servesLine = Regex("""^\W*(?:serves|servings?|portions?|makes|for)\s*:?\s*(\d{1,3})\b.*""", RegexOption.IGNORE_CASE)
-    private val ingredientsHeading = Regex("""^#{1,2}\s*\W*\s*ingredients?\b.*""", RegexOption.IGNORE_CASE)
+    /** "Serves 4", "Für 4 Personen", "4 porciones", "Pour 6 personnes", "2人分"… */
+    private const val SERVES =
+        """(?:(?:serves|servings?|portions?|makes|for|für|fuer|pour|para|per|voor|för|na|на|dla)\s*:?\s*(\d{1,3})\b|(\d{1,3})\s*(?:servings?|portions?|people|persons?|personen|portionen|porciones|personas|raciones|personnes|persone|porzioni|porções|pessoas|porties|osób|porcje|порци[йия]|персон|kişilik|人分|人前|인분))"""
+    private val servesLine = Regex("""^\W*$SERVES.*""", RegexOption.IGNORE_CASE)
+    private val servesAnywhere = Regex(SERVES, RegexOption.IGNORE_CASE)
+    private val ingredientsHeading = Regex("""^#{1,2}\s*\W*\s*.*""")
+
+    private fun isIngredientsHeading(line: String) = ingredientsHeading.matches(line.trim()) && RecipeImport.isIngredientHeader(line.trim().trimStart('#').trim())
+
+    fun servesIn(text: String): Int? = servesAnywhere.find(text)?.let { (it.groupValues[1].ifEmpty { it.groupValues[2] }).toIntOrNull() }
 
     private const val FRACTIONS = "½⅓⅔¼¾⅛⅜⅝⅞"
     private val fractionValue = mapOf('½' to .5, '⅓' to 1.0 / 3, '⅔' to 2.0 / 3, '¼' to .25, '¾' to .75, '⅛' to .125, '⅜' to .375, '⅝' to .625, '⅞' to .875)
@@ -33,21 +41,88 @@ object Recipes {
         "kg", "g", "mg", "ml", "cl", "dl", "l", "oz", "lbs", "lb",
         "cups", "cup", "tbsp", "tsp", "tablespoons", "tablespoon", "teaspoons", "teaspoon",
         "pinches", "pinch", "cloves", "clove", "cans", "can", "slices", "slice", "pcs", "pc", "handfuls", "handful",
-    )
-    private val amount = Regex("""^($NUMBER)(?:\s*[-–]\s*($NUMBER))?\s*(${units.joinToString("|")})?(?![\p{L}])""", RegexOption.IGNORE_CASE)
+        // Other languages (German, Spanish, French, Italian, Portuguese, Dutch, Polish, Russian, Swedish…)
+        "el", "tl", "prise", "prisen", "stk", "stück", "becher", "bund", "zehe", "zehen", "tasse", "tassen",
+        "cdas", "cda", "cdtas", "cdta", "tazas", "taza", "pizca", "dientes", "diente", "vaso",
+        "c.à.s", "càs", "c.à.c", "càc", "cuillères", "cuillère", "pincée", "gousses", "gousse", "verre",
+        "cucchiai", "cucchiaio", "cucchiaini", "cucchiaino", "pizzico", "spicchi", "spicchio", "bicchiere",
+        "colheres", "colher", "xícaras", "xícara", "pitada", "dentes", "dente",
+        "eetlepels", "eetlepel", "theelepels", "theelepel", "snufje", "teentjes", "teentje",
+        "łyżki", "łyżka", "łyżeczki", "łyżeczka", "szklanki", "szklanka", "szczypta", "ząbki", "ząbek",
+        "ст.л.", "ч.л.", "ст. л.", "ч. л.", "стакана", "стакан", "щепотка", "зубчика", "зубчик", "г", "кг", "мл", "л",
+        "msk", "tsk", "krm",
+    ).sortedByDescending { it.length }
+    private val amount = Regex("""^($NUMBER)(?:\s*[-–]\s*($NUMBER))?\s*(${units.joinToString("|") { Regex.escape(it) }})?(?![\p{L}])""", RegexOption.IGNORE_CASE)
 
     fun isRecipe(note: Note): Boolean =
         note.tags.any { it.contains(TAG, ignoreCase = true) } ||
-            note.text.lines().any { servesLine.matches(Markup.plain(it)) || ingredientsHeading.matches(it.trim()) }
+            note.text.lines().drop(1).any { servesLine.matches(Markup.plain(it)) || isIngredientsHeading(it) }
 
     /** "Serves 4" → 4, and which line says it. */
     fun servings(text: String): Pair<Int, Int>? {
         text.lines().forEachIndexed { i, line ->
             if (i == 0) return@forEachIndexed
-            servesLine.matchEntire(Markup.plain(line))?.let { return it.groupValues[1].toInt() to i }
+            servesLine.matchEntire(Markup.plain(line))?.let { m -> (m.groupValues[1].ifEmpty { m.groupValues[2] }).toIntOrNull()?.let { return it to i } }
         }
         return null
     }
+
+    /** A little picture for an ingredient, in most languages ("flour", "Mehl", "harina", "farine", "мука"…). */
+    fun iconFor(ingredient: String): String? {
+        val t = " " + ingredient.lowercase() + " "
+        return ingredientIcons.firstOrNull { (_, words) -> words.any { w -> t.contains(w) } }?.first
+    }
+
+    private val ingredientIcons: List<Pair<String, List<String>>> = listOf(
+        "🥚" to listOf("egg", " ei ", "eier", "huevo", "œuf", "oeuf", "uova", "uovo", "ovo", "jaj", "яйц", "ägg", "yumurta", "卵", "鸡蛋", "계란"),
+        "🧈" to listOf("butter", "mantequilla", "beurre", "burro", "manteiga", "boter", "masło", "масл", "smör", "tereyağ", "バター"),
+        "🥛" to listOf("milk", "milch", "leche", "lait", "latte", "leite", "melk", "mleko", "молок", "mjölk", "süt", "牛乳", "牛奶", "우유"),
+        "🧀" to listOf("cheese", "käse", "queso", "fromage", "parmesan", "mozzarella", "formaggio", "queijo", "kaas", "ser ", "сыр", "ost ", "peynir", "チーズ", "feta", "cheddar"),
+        "🍦" to listOf("yogurt", "yoghurt", "joghurt", "yaourt", "iogurte", "jogurt", "йогурт", "quark", "skyr"),
+        "🫗" to listOf("cream", "sahne", "nata", "crème", "creme", "panna", "natas", "room", "śmietan", "сливк", "grädde"),
+        "🌾" to listOf("flour", "mehl", "harina", "farine", "farina", "farinha", "bloem", "mąk", "мук", "mjöl", "un ", "小麦粉", "面粉", "밀가루"),
+        "🍬" to listOf("sugar", "zucker", "azúcar", "azucar", "sucre", "zucchero", "açúcar", "suiker", "cukier", "сахар", "socker", "şeker", "砂糖", "糖"),
+        "🧂" to listOf("salt", "salz", " sal ", "sel ", "sale ", "zout", "sól", "соль", "tuz", "塩", "盐"),
+        "🌶" to listOf("pepper", "pfeffer", "pimienta", "poivre", "pepe ", "pimenta", "peper", "pieprz", "перец", "chili", "paprika", "biber"),
+        "🫒" to listOf("olive oil", "olivenöl", "aceite", "huile", "olio", "azeite", "olie", "oliwa", "оливков", "olja", "zeytinyağ", " oil", "öl "),
+        "🧄" to listOf("garlic", "knoblauch", " ajo", " ail", "aglio", " alho", "knoflook", "czosn", "чеснок", "vitlök", "sarımsak", "にんにく", "大蒜", "마늘"),
+        "🧅" to listOf("onion", "zwiebel", "cebolla", "oignon", "cipoll", "cebola", "ui ", "uien", "cebul", "лук", "lök", "soğan", "玉ねぎ", "洋葱", "양파", "shallot", "schalotte"),
+        "🍅" to listOf("tomato", "tomate", "pomodor", "tomaat", "pomidor", "помидор", "томат", "tomat", "domates", "トマト", "番茄"),
+        "🥔" to listOf("potato", "kartoffel", "patata", "papa ", "pomme de terre", "batata", "aardappel", "ziemniak", "картоф", "potatis", "patates", "じゃがいも", "土豆"),
+        "🥕" to listOf("carrot", "karotte", "möhre", "zanahoria", "carotte", "carota", "cenoura", "wortel", "marchew", "морков", "morot", "havuç", "にんじん", "胡萝卜"),
+        "🍚" to listOf("rice", "reis", "arroz", " riz", "riso", "rijst", "ryż", "рис", " ris", "pirinç", "米", "ご飯"),
+        "🍝" to listOf("pasta", "spaghetti", "penne", "noodle", "nudel", "fideo", "nouille", "macarr", "makaron", "макарон", "lasagn", "麺", "面条"),
+        "🍞" to listOf("bread", "brot", " pan ", " pain", " pane", " pão", "brood", "chleb", "хлеб", "bröd", "ekmek", "toast", "パン"),
+        "🍗" to listOf("chicken", "hähnchen", "huhn", "pollo", "poulet", "frango", "kip ", "kurczak", "курин", "курица", "kyckling", "tavuk", "鶏", "鸡"),
+        "🥩" to listOf("beef", "rind", "ternera", "carne", "bœuf", "boeuf", "manzo", "rundvlees", "wołow", "говяд", "nötkött", "steak", "mince", "hackfleisch", "pork", "schwein", "cerdo", "porc", "maiale", "porco"),
+        "🥓" to listOf("bacon", "speck", "tocino", "lardons", "pancetta", "boczek", "бекон"),
+        "🐟" to listOf("fish", "fisch", "pescado", "poisson", "pesce", "peixe", "vis ", "ryb", "рыб", "fisk", "balık", "salmon", "lachs", "salmón", "saumon", "salmone", "tuna", "thunfisch", "atún", "thon", "tonno"),
+        "🦐" to listOf("shrimp", "prawn", "garnele", "gamba", "crevette", "gamber", "camarão", "garnaal", "krewet", "креветк", "räkor"),
+        "🍋" to listOf("lemon", "zitrone", "limón", "limon", "citron", "limone", "limão", "citroen", "cytryn", "лимон", "lime", "limette"),
+        "🍌" to listOf("banana", "banane", "plátano", "banaan", "banan", "банан", "muz "),
+        "🍎" to listOf("apple", "apfel", "manzana", "pomme", "mela ", "maçã", "appel", "jabłk", "яблок", "äpple", "elma"),
+        "🍓" to listOf("strawberr", "erdbeer", "fresa", "fraise", "fragol", "morango", "aardbei", "truskaw", "клубник", "jordgubb", "çilek", "いちご"),
+        "🫐" to listOf("blueberr", "heidelbeer", "blaubeer", "arándano", "myrtille", "mirtill", "mirtilo", "bosbes", "borówk", "черник", "blåbär"),
+        "🍫" to listOf("chocolate", "schokolade", "chocolat", "cioccolat", "chocola", "czekolad", "шоколад", "choklad", "çikolata", "cocoa", "kakao", "cacao"),
+        "🍯" to listOf("honey", "honig", "miel", "miele", " mel ", "honing", "miód", "мёд", "мед ", "honung", "bal "),
+        "🌼" to listOf("vanilla", "vanille", "vainilla", "vaniglia", "baunilha", "wanili", "ванил", "vanilj"),
+        "🤎" to listOf("cinnamon", "zimt", "canela", "cannelle", "cannella", "kaneel", "cynamon", "корица", "kanel", "tarçın"),
+        "🧁" to listOf("baking powder", "backpulver", "levadura", "levure", "lievito", "fermento", "bakpoeder", "proszek do pieczenia", "разрыхлит", "bakpulver", "baking soda", "natron"),
+        "🌿" to listOf("basil", "basilikum", "albahaca", "basilic", "basilico", "manjericão", "parsley", "petersilie", "perejil", "persil", "prezzemolo", "salsa ", "herb", "kräuter", "hierba", "coriander", "cilantro", "mint", "minze", "dill", "thyme", "thymian", "rosemary", "rosmarin", "oregano"),
+        "🥬" to listOf("spinach", "spinat", "espinaca", "épinard", "spinaci", "espinafre", "spinazie", "szpinak", "шпинат", "lettuce", "salat", "lechuga", "laitue", "lattuga", "kale", "cabbage", "kohl"),
+        "🍄" to listOf("mushroom", "pilz", "champignon", "seta", "hongo", "fungh", "cogumelo", "paddenstoel", "grzyb", "гриб", "svamp"),
+        "🥑" to listOf("avocado", "aguacate", "avocat", "abacate", "awokado", "авокадо"),
+        "🌽" to listOf("corn", "mais", "maíz", "maïs", "milho", "kukurydz", "кукуруз", "majs"),
+        "🫘" to listOf("bean", "bohne", "frijol", "judía", "haricot", "fagiol", "feijão", "boon", "fasol", "фасол", "bönor", "lentil", "linse", "lenteja", "lentille", "chickpea", "kichererbse", "garbanzo", "pois chiche", "ceci"),
+        "🥜" to listOf("peanut", "erdnuss", "cacahuete", "maní", "cacahuète", "arachid", "amendoim", "pinda", "orzeszk", "арахис", "nut", "nuss", "nuez", "noix", "noce", "almond", "mandel", "almendra", "amande", "mandorl"),
+        "🥣" to listOf("oat", "hafer", "avena", "avoine", "aveia", "haver", "owsian", "овсян", "havre", "yulaf"),
+        "🥥" to listOf("coconut", "kokos", "coco", "cocco", "кокос"),
+        "🍷" to listOf("wine", "wein", "vino", " vin ", "vinho", "wijn", "wino", "вин", "şarap"),
+        "💧" to listOf("water", "wasser", "agua", " eau", "acqua", "água", "woda", "вод", "vatten", "su "),
+        "🥢" to listOf("soy sauce", "sojasauce", "soja", "salsa de soya", "sauce soja", "salsa di soia", "molho de soja", "sojasaus", "соев", "醤油", "酱油"),
+        "🫚" to listOf("ginger", "ingwer", "jengibre", "gingembre", "zenzero", "gengibre", "gember", "imbir", "имбир", "生姜", "姜"),
+        "🍁" to listOf("maple", "ahorn", "arce", "érable", "acero"),
+    )
 
     fun template(title: String = "") = listOf(
         title, "🍽 Serves 2", "## Ingredients", "☐ ", "## Steps", "1. ",
@@ -56,7 +131,7 @@ object Recipes {
     /** Line indexes of the ingredients: list lines under an "Ingredients" heading (or every list line with an amount). */
     fun ingredientLines(text: String): List<Int> {
         val lines = text.lines()
-        val start = lines.indexOfFirst { ingredientsHeading.matches(it.trim()) }
+        val start = lines.indexOfFirst { isIngredientsHeading(it) }
         if (start >= 0) {
             val result = mutableListOf<Int>()
             for (i in start + 1 until lines.size) {
@@ -266,7 +341,7 @@ object RecipeImport {
         if (cleanIngredients.size < 3) return null
 
         val out = mutableListOf(title.ifBlank { "Recipe" })
-        Regex("""(?i)\b(?:serves|servings?|portions?|makes|for)\s*:?\s*(\d{1,2})\b""").find(raw)?.let { out += "🍽 Serves ${it.groupValues[1]}" }
+        Recipes.servesIn(raw)?.let { out += "🍽 Serves $it" }
         out += "## Ingredients"
         cleanIngredients.forEach { out += "☐ $it" }
         val cleanSteps = steps.map(::cleanStep).filter { it.isNotBlank() && !it.startsWith("#") }
@@ -278,24 +353,50 @@ object RecipeImport {
     }
 
     /** Is this note already shaped like a recipe, or can it be? Returns the recipe text. */
-    fun convertNote(note: Note): String {
-        val title = note.title
-        val body = note.text.substringAfter('\n', "")
-        return fromText(title, body) ?: (note.text.trimEnd() + "\n" + listOf("🍽 Serves 2", "## Ingredients", "☐ ", "## Steps", "1. ").joinToString("\n"))
+    fun convertNote(note: Note): String = process(note.title, note.text.substringAfter('\n', ""))
+
+    /**
+     * Always turns a blob of recipe text into a Peel recipe: the careful reading first, and if that can't find
+     * a clear ingredient list, every line with an amount becomes an ingredient and the rest become the steps.
+     */
+    fun process(title: String, blob: String): String {
+        val name = title.ifBlank { splitLines(blob).firstOrNull()?.take(60) ?: "Recipe" }
+        fromText(name, blob)?.let { return it }
+        val lines = splitLines(blob).filterNot { it.equals(name, true) || isHeader(it, ingredientWords) || isHeader(it, stepWords) }
+        val ingredients = lines.filter { looksLikeIngredient(it) }.map(::cleanBullet)
+        val steps = lines.filterNot { looksLikeIngredient(it) }.map(::cleanStep).filter { it.isNotBlank() && Recipes.servesIn(it) == null }
+        val out = mutableListOf(name)
+        Recipes.servesIn(blob)?.let { out += "🍽 Serves $it" } ?: run { out += "🍽 Serves 2" }
+        out += "## Ingredients"
+        if (ingredients.isEmpty()) out += "☐ " else ingredients.forEach { out += "☐ $it" }
+        out += "## Steps"
+        if (steps.isEmpty()) out += "1. " else steps.forEachIndexed { i, st -> out += "${i + 1}. $st" }
+        return out.joinToString("\n")
     }
+
+    fun isIngredientHeader(line: String) = isHeader(line, ingredientWords)
 
     // MARK: helpers
 
-    private val ingredientWords = listOf("ingredients", "ingredient", "you'll need", "you’ll need", "you will need", "what you need", "shopping list", "zutaten", "ingredientes", "ingrédients")
-    private val stepWords = listOf("method", "instructions", "instruction", "directions", "steps", "preparation", "how to make", "how to", "recipe:", "zubereitung", "preparación", "préparation")
-    private val otherWords = listOf("notes", "tips", "nutrition", "equipment", "follow", "#")
+    private val ingredientWords = listOf(
+        "ingredients", "ingredient", "you'll need", "you’ll need", "you will need", "what you need", "shopping list",
+        "zutaten", "ingredientes", "ingrédients", "ingredienti", "ingrediënten", "ingredienser", "składniki", "suroviny",
+        "ингредиенты", "інгредієнти", "malzemeler", "材料", "食材", "재료", "ainekset", "ingredienser:",
+    )
+    private val stepWords = listOf(
+        "method", "instructions", "instruction", "directions", "steps", "preparation", "how to make", "how to", "recipe:",
+        "zubereitung", "anleitung", "preparación", "elaboración", "pasos", "préparation", "étapes", "preparazione", "procedimento",
+        "modo de preparo", "modo de preparação", "preparo", "bereiding", "werkwijze", "gör så här", "tillagning", "przygotowanie",
+        "postup", "приготовление", "способ приготовления", "приготування", "yapılışı", "hazırlanışı", "作り方", "做法", "步骤", "만드는 법", "조리법",
+    )
+    private val otherWords = listOf("notes", "tips", "nutrition", "equipment", "follow", "#", "tipps", "consejos", "astuces", "consigli")
 
-    private fun isHeader(line: String, words: List<String>): Boolean {
+    internal fun isHeader(line: String, words: List<String>): Boolean {
         val l = line.lowercase().trim().trimStart { !it.isLetter() }.trimEnd(':', ' ', '.', '!')
         return l.length <= 40 && words.any { l == it || l.startsWith("$it ") || l.startsWith("$it:") || (it == "#" && line.trim().startsWith("#")) }
     }
 
-    private val quantity = Regex("""^(\d|[½¼¾⅓⅔⅛]|a |an |one |two |three |four |half |pinch|handful|dash|splash|some )""", RegexOption.IGNORE_CASE)
+    private val quantity = Regex("""^(\d|[½¼¾⅓⅔⅛]|a |an |one |two |three |four |half |pinch|handful|dash|splash|some |ein |eine |etwas |un |une |una |uno |unos |une pincée|eine prise|una pizca|un pizzico|uma pitada|щепотка )""", RegexOption.IGNORE_CASE)
 
     private fun looksLikeIngredient(line: String): Boolean {
         val c = cleanBullet(line)
@@ -306,11 +407,12 @@ object RecipeImport {
     private fun looksLikeStep(line: String) = Regex("""^\s*(?:step\s*\d+|\d{1,2}[.)]\s)""", RegexOption.IGNORE_CASE).containsMatchIn(line)
 
     /** Captions often arrive as one long line with • or – between items; split those back up. */
-    private fun splitLines(raw: String): List<String> {
+    internal fun splitLines(raw: String): List<String> {
         var text = raw.replace("\r", "").replace("\\n", "\n")
         if (text.count { it == '\n' } < 3) {
             // "Ingredients: • 200g butter • 1 egg. Method: Cream…" all on one line.
-            text = text.replace(Regex("""(?i)[.,;]?\s*\b(ingredients|you'll need|method|instructions|directions|steps|preparation)\s*:\s*"""), "\n$1:\n")
+            val words = (ingredientWords + stepWords).filter { it != "recipe:" }.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) }
+            text = text.replace(Regex("""(?i)(?:^|[.,;!]?\s+)($words)(\s*\([^)]{0,40}\))?\s*[:：]\s*"""), "\n$1$2:\n")
                 .replace(Regex("""\s*(?=[•▪️◦✔️✅🔸🔹➡️👉]\s)"""), "\n").replace(Regex("""\s[-–]\s(?=\d)"""), "\n")
         }
         return text.split("\n").map { it.trim() }.filter { it.isNotEmpty() }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -86,7 +87,16 @@ fun SettingsScreen(status: SyncStatus, onSync: () -> Unit, onClose: () -> Unit) 
             Column {
                 Label("New notes start as")
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    NoteColor.entries.forEach { c -> ColorDot(c, Prefs.newColor.value == c, 32.dp) { Prefs.set(Prefs.newColor, c) } }
+                    // 🎲 = a surprise colour each time.
+                    val random = Prefs.randomColor.value == OnOff.ON
+                    Box(
+                        Modifier.size(32.dp).clip(RoundedCornerShape(50)).background(if (random) NoteColor.Heart else Ink.copy(alpha = 0.08f))
+                            .clickable { Prefs.set(Prefs.randomColor, OnOff.ON) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text("🎲", fontSize = 16.sp) }
+                    NoteColor.entries.forEach { c ->
+                        ColorDot(c, !random && Prefs.newColor.value == c, 32.dp) { Prefs.set(Prefs.newColor, c); Prefs.set(Prefs.randomColor, OnOff.OFF) }
+                    }
                 }
             }
         }

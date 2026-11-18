@@ -104,6 +104,7 @@ object Markup {
         ink: Color,
         bodyIsBold: Boolean = false,
         clickableLinks: Boolean = false,
+        chordColor: Color? = null,
     ): Styled {
         val hidden = BooleanArray(content.length)
         // Light ink means a dark page: softer pens, brighter links (like the Mac's midnight theme).
@@ -144,6 +145,11 @@ object Markup {
             SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 0.9.em, background = ink.copy(alpha = 0.08f))
         }
 
+        // Chord sheets: [Am] shows as a bold chord in the note's colour.
+        if (chordColor != null) for (m in ChordSheets.chord.findAll(content)) {
+            hidden[m.range.first] = true; hidden[m.range.last] = true
+            spans += Triple(SpanStyle(color = chordColor, fontWeight = FontWeight.Bold), m.range.first + 1, m.range.last)
+        }
         // Build the visible string and the maps between the two.
         val visibleIndex = IntArray(content.length + 1)
         val sb = StringBuilder()

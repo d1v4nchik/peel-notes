@@ -29,6 +29,8 @@ import java.util.UUID
 data class ClipResult(val noteIds: List<String>, val kind: Kind, val title: String) {
     enum class Kind(val label: String) {
         RECIPE("🍳 Saved as a recipe"), VIDEO("▶ Video saved"), PAGE("🌐 Page saved"), TEXT("✏️ Note saved"),
+        BOOK("📚 Added to your books"), SCREEN("🎬 Added to Movies & Shows"), POST("📌 Post saved"), ESSAY("📰 Essay saved"),
+        CHORDS("🎸 Chord sheet saved"),
         PICTURE("🖼 Picture saved"), PICTURES("🖼 Pictures saved"), LINK("🔗 Link saved"),
     }
 }
@@ -39,7 +41,7 @@ data class ClipResult(val noteIds: List<String>, val kind: Kind, val title: Stri
  * TikTok links become notes with a playable video.
  */
 class Clipper(private val context: Context) {
-    private val store = Store.get(context)
+    internal val store = Store.get(context)
 
     suspend fun clipText(text: String, subject: String?): ClipResult = withContext(Dispatchers.IO) {
         val url = Regex("""https?://\S+""").find(text)?.value?.trimEnd('.', ',', ')', '"', '\'')
@@ -58,15 +60,27 @@ class Clipper(private val context: Context) {
     }
 
     suspend fun clipLink(url: String, subject: String?, extra: String = ""): ClipResult = withContext(Dispatchers.IO) {
-        val video = Embed.fromUrl(url)
-        if (video != null) return@withContext clipVideo(url, video, extra)
+        // Books, movies and shows from Goodreads, Fable, Letterboxd, IMDb, Trakt, Simkl.
+        MediaLinks.siteOf(url)?.let { site -> clipMedia(url, site)?.let { return@withContext it } }
+        // Chord sheets from Ultimate Guitar.
+        if (url.contains("ultimate-guitar.com")) clipChords(url)?.let { return@withContext it }
+        val post = Embed.fromUrl(url)
+        when (post?.kind) {
+            Embed.Kind.PINTEREST -> clipPinterest(url, post)?.let { return@withContext it }
+            Embed.Kind.X -> clipX(url, post)?.let { return@withContext it }
+            Embed.Kind.SUBSTACK -> clipSubstack(url)?.let { return@withContext it }
+            null -> {}
+            else -> return@withContext clipVideo(url, post, extra)
+        }
 
-        val page = runCatching { fetch(url) }.getOrNull()
+        val page = fetchPreview(url)
         if (page == null) {
             // Offline or blocked: keep the link anyway, nothing is lost.
             val note = save(listOf(subject ?: hostOf(url), extra).filter { it.isNotBlank() }.joinToString("\n"), NoteColor.SKY, source = url)
             return@withContext ClipResult(listOf(note.id), ClipResult.Kind.LINK, note.title)
         }
+        // Substack on its own domain.
+        if (page.html.contains("substackcdn.com") && page.url.contains("/p/")) clipSubstack(page.url)?.let { return@withContext it }
         val image = page.meta("og:image")?.let { downloadImage(absolute(page.url, it)) }
 
         // A recipe page?
@@ -90,6 +104,7 @@ class Clipper(private val context: Context) {
         var title: String? = null
         var caption: String? = null
         var thumbnail: String? = null
+        var carousel: List<String> = emptyList()
         when (video.kind) {
             Embed.Kind.YOUTUBE -> {
                 runCatching { oembed("https://www.youtube.com/oembed?format=json&url=${enc(url)}") }.getOrNull()?.let {
@@ -117,12 +132,14 @@ class Clipper(private val context: Context) {
                     title = page.meta("og:title")?.substringBefore(" on Instagram")?.let { "Instagram · $it" }
                     thumbnail = page.meta("og:image")?.let { downloadImage(it.replace("&amp;", "&")) }
                 }
+                // Every photo of a carousel, so it shows natively (no slow web player for pictures).
+                carousel = instagramPhotos(video).drop(1)
             }
-            Embed.Kind.VIDEO -> {}
+            else -> {}
         }
         val name = title ?: "${video.kind.label} video"
         val recipe = caption?.let { RecipeImport.fromText(cleanTitle(name, caption), it) }
-        val embed = video.copy(title = title)
+        val embed = video.copy(title = title, images = carousel, caption = caption?.take(2000))
         val note = if (recipe != null) {
             save(recipe, NoteColor.PEACH, source = url, image = thumbnail, recipe = true, embed = embed)
         } else {
@@ -171,9 +188,10 @@ class Clipper(private val context: Context) {
 
     // MARK: Saving
 
-    private fun save(
+    internal fun save(
         text: String, color: NoteColor, source: String? = null, image: String? = null,
         recipe: Boolean = false, embed: Embed? = null,
+        extra: Map<String, kotlinx.serialization.json.JsonElement?> = emptyMap(),
     ): Note {
         val note = store.create(color, text)
         if (recipe) store.addTag(Recipes.tagInfo)
@@ -185,6 +203,7 @@ class Clipper(private val context: Context) {
                 // Clips are kept, like on the Mac, rather than left as loose stickies.
                 "saved" to JsonPrimitive(true),
                 "isOpen" to JsonPrimitive(false),
+                *extra.toList().toTypedArray(),
             )
             if (recipe) u = u.withTags(listOf(Recipes.TAG))
             u
@@ -211,7 +230,7 @@ class Clipper(private val context: Context) {
                 .findAll(html).mapNotNull { runCatching { Json.parseToJsonElement(it.groupValues[1].trim()) }.getOrNull() }.toList()
     }
 
-    private fun open(url: String, userAgent: String): HttpURLConnection {
+    internal fun open(url: String, userAgent: String): HttpURLConnection {
         var current = url
         repeat(6) {
             val c = URL(current).openConnection() as HttpURLConnection
@@ -228,23 +247,30 @@ class Clipper(private val context: Context) {
         error("too many redirects")
     }
 
-    private fun fetch(url: String, userAgent: String = BROWSER): Page {
+    internal fun fetch(url: String, userAgent: String = BROWSER): Page {
         val c = open(url, userAgent)
         val bytes = c.inputStream.use { it.readUpTo(3_000_000) }
         return Page(c.url.toString(), bytes.decodeToString())
     }
 
-    private fun oembed(url: String): JsonObject = Json.parseToJsonElement(fetch(url).html) as JsonObject
+    /** A page as a link preview would see it: some sites show browsers a bot check but serve previews normally. */
+    internal fun fetchPreview(url: String): Page? {
+        val first = runCatching { fetch(url) }.getOrNull()
+        if (first != null && (first.meta("og:title") != null || first.title() != null)) return first
+        return runCatching { fetch(url, userAgent = "facebookexternalhit/1.1") }.getOrNull()?.takeIf { it.html.isNotBlank() } ?: first
+    }
+
+    internal fun oembed(url: String): JsonObject = Json.parseToJsonElement(fetch(url).html) as JsonObject
 
     /** Saves a picture from the web into Peel's pictures folder (as JPEG). */
-    private fun downloadImage(url: String): String? = runCatching {
+    internal fun downloadImage(url: String): String? = runCatching {
         val c = open(url, BROWSER)
         val bytes = c.inputStream.use { it.readUpTo(15_000_000) }
         val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
         saveBitmap(bitmap)
     }.getOrNull()
 
-    private fun saveBitmap(bitmap: Bitmap): String {
+    internal fun saveBitmap(bitmap: Bitmap): String {
         var b = bitmap
         val longest = maxOf(b.width, b.height)
         if (longest > 1800) b = Bitmap.createScaledBitmap(b, b.width * 1800 / longest, b.height * 1800 / longest, true)
@@ -268,14 +294,14 @@ class Clipper(private val context: Context) {
         }
     }.getOrNull() ?: uri.lastPathSegment
 
-    private fun absolute(base: String, href: String): String = runCatching { URI(base).resolve(href.trim()).toString() }.getOrDefault(href)
-    private fun hostOf(url: String) = runCatching { URI(url).host?.removePrefix("www.") }.getOrNull() ?: url
-    private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+    internal fun absolute(base: String, href: String): String = runCatching { URI(base).resolve(href.trim()).toString() }.getOrDefault(href)
+    internal fun hostOf(url: String) = runCatching { URI(url).host?.removePrefix("www.") }.getOrNull() ?: url
+    internal fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
 
-    private fun unescapeJson(s: String): String =
+    internal fun unescapeJson(s: String): String =
         runCatching { (Json.parseToJsonElement("\"$s\"") as JsonPrimitive).content }.getOrDefault(s.replace("\\n", "\n"))
 
-    private fun java.io.InputStream.readUpTo(limit: Int): ByteArray {
+    internal fun java.io.InputStream.readUpTo(limit: Int): ByteArray {
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(32 * 1024)
         while (out.size() < limit) {

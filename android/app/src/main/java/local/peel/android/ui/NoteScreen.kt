@@ -36,6 +36,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatIndentDecrease
 import androidx.compose.material.icons.automirrored.rounded.FormatIndentIncrease
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Favorite
@@ -91,6 +93,10 @@ import local.peel.android.model.Tables
 import local.peel.android.model.Tags
 import local.peel.android.model.Recipes
 import local.peel.android.model.embed
+import local.peel.android.model.media
+import local.peel.android.model.diary
+import local.peel.android.model.kind
+import local.peel.android.model.icon
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -116,6 +122,7 @@ fun NoteScreen(store: Store, noteId: String, onClose: () -> Unit, onTossed: (Str
     val pen = Prefs.pen.value
     var showColors by remember { mutableStateOf(false) }
     var showTags by remember { mutableStateOf(false) }
+    var showIcons by remember { mutableStateOf(false) }
     var showPens by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
 
@@ -129,6 +136,7 @@ fun NoteScreen(store: Store, noteId: String, onClose: () -> Unit, onTossed: (Str
             lastWritten = text
             store.update(noteId) { it.withText(text) }
         }
+        editor.checkpoint()
     }
     // Changes from the Mac (or a widget) show up when you're not mid-sentence.
     LaunchedEffect(note.text) {
@@ -186,12 +194,13 @@ fun NoteScreen(store: Store, noteId: String, onClose: () -> Unit, onTossed: (Str
                     )
                     if (!Recipes.isRecipe(note)) DropdownMenuItem(text = { Text("🍳  Turn into a recipe") }, onClick = {
                         menu = false
-                        val text = local.peel.android.model.RecipeImport.convertNote(note.with("text" to kotlinx.serialization.json.JsonPrimitive(editor.text)))
+                        val text = local.peel.android.model.RecipeImport.process(editor.text.substringBefore('\n'), editor.text.substringAfter('\n', ""))
                         store.addTag(Recipes.tagInfo)
                         store.update(noteId) { it.withText(text).withTags(it.tags + Recipes.TAG) }
                         editor.load(text)
                         lastWritten = text
                     })
+                    DropdownMenuItem(text = { Text("${note.icon ?: "🙂"}  Choose an icon") }, onClick = { menu = false; showIcons = true })
                     DropdownMenuItem(text = { Text("🖼  Add a picture") }, onClick = {
                         menu = false
                         picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -245,8 +254,16 @@ fun NoteScreen(store: Store, noteId: String, onClose: () -> Unit, onTossed: (Str
                 .padding(horizontal = 20.dp, vertical = 14.dp),
         ) {
             val embed = note.embed
-            if (embed != null) EmbedCard(store, note, embed)
-            else note.image?.let { name -> NoteImage(store.imageFile(name)) }
+            val media = note.media
+            when {
+                media != null -> MediaHeader(store, note, media)
+                embed != null -> EmbedCard(store, note, embed)
+                else -> note.image?.let { name -> NoteImage(store.imageFile(name)) }
+            }
+            note.diary?.let { DiaryHeader(store, note, it) }
+            if (note.kind == "bucket") BucketHeader(note)
+            if (note.kind == "chords") ChordsHeader(store, note, editor)
+            editor.bucket = note.kind == "bucket"
             val isRecipe = Recipes.isRecipe(note)
             if (isRecipe) {
                 RecipePanel(store, note, editor, recipe)
@@ -256,10 +273,10 @@ fun NoteScreen(store: Store, noteId: String, onClose: () -> Unit, onTossed: (Str
                 // Cook mode: amounts scaled for your table, tap ingredients as you gather them.
                 val base = Recipes.servings(note.text)?.first ?: 0
                 NoteText(
-                    Recipes.scaledText(note.text, base, recipe.peopleFor(base)), color,
+                    Recipes.scaledText(note.text, base, recipe.peopleFor(base)), color, ingredientIcons = true,
                 ) { line -> store.toggleCheckbox(noteId, line) }
             } else {
-                NoteEditor(editor, color)
+                NoteEditor(editor, color, chords = note.kind == "chords", ingredientIcons = isRecipe)
             }
             // Tapping the empty space below puts the cursor at the end.
             Box(
@@ -291,14 +308,20 @@ fun NoteScreen(store: Store, noteId: String, onClose: () -> Unit, onTossed: (Str
         }
         if (showBar) {
             FormatBar(editor, color, pen, onPen = { Prefs.set(Prefs.pen, it) }, showPens = showPens, onShowPens = { showPens = it },
+                onRestore = { t -> lastWritten = t; store.update(noteId) { it.withText(t) } },
                 onPicture = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
         } else {
             Spacer(Modifier.navigationBarsPadding())
         }
     }
 
+    if (showIcons) {
+        ModalBottomSheet(onDismissRequest = { showIcons = false }, containerColor = CreamSolid) {
+            IconPicker(store, note) { showIcons = false }
+        }
+    }
     if (showTags) {
-        ModalBottomSheet(onDismissRequest = { showTags = false }, containerColor = Cream) {
+        ModalBottomSheet(onDismissRequest = { showTags = false }, containerColor = CreamSolid) {
             TagPicker(store, note.tags) { tags -> store.update(noteId) { it.withTags(tags) } }
         }
     }
@@ -337,6 +360,7 @@ fun NoteImage(file: File, modifier: Modifier = Modifier, maxHeight: Int = 320) {
 private fun FormatBar(
     editor: EditorState, color: NoteColor, pen: HighlightColor,
     onPen: (HighlightColor) -> Unit, showPens: Boolean, onShowPens: (Boolean) -> Unit, onPicture: () -> Unit,
+    onRestore: (String) -> Unit = {},
 ) {
     val kind = editor.focused?.info?.kind
     Column(Modifier.fillMaxWidth().background(color.stripC).navigationBarsPadding()) {
@@ -359,6 +383,9 @@ private fun FormatBar(
                 .padding(horizontal = 6.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            FormatButton(Icons.AutoMirrored.Rounded.Undo, "Undo", color, enabled = editor.canUndo) { editor.undo()?.let(onRestore) }
+            FormatButton(Icons.AutoMirrored.Rounded.Redo, "Redo", color, enabled = editor.canRedo) { editor.redo()?.let(onRestore) }
+            BarGap(color)
             FormatButton(Icons.Rounded.CheckCircleOutline, "Checkbox", color, kind == LineKind.CHECK) { editor.setKind(LineKind.CHECK) }
             FormatButton(Icons.AutoMirrored.Rounded.FormatListBulleted, "Bullets", color, kind == LineKind.BULLET) { editor.setKind(LineKind.BULLET) }
             FormatButton(Icons.Rounded.FormatListNumbered, "Numbers", color, kind == LineKind.NUMBER) { editor.setKind(LineKind.NUMBER) }
@@ -396,16 +423,16 @@ private fun BarGap(color: NoteColor) {
 }
 
 @Composable
-private fun FormatButton(icon: ImageVector, label: String, color: NoteColor, on: Boolean = false, onClick: () -> Unit) {
+private fun FormatButton(icon: ImageVector, label: String, color: NoteColor, on: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
         Modifier
             .size(44.dp)
             .clip(RoundedCornerShape(50))
             .background(if (on) color.popC.copy(alpha = 0.18f) else Color.Transparent)
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, label, tint = if (on) color.popC else color.accentC.copy(alpha = 0.85f), modifier = Modifier.size(22.dp))
+        Icon(icon, label, tint = if (on) color.popC else color.accentC.copy(alpha = if (enabled) 0.85f else 0.25f), modifier = Modifier.size(22.dp))
     }
 }
 

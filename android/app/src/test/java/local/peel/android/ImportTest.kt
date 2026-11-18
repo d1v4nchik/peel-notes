@@ -46,6 +46,34 @@ class ImportTest {
         assertTrue(out, out.contains("## Steps\n1. Cream butter and sugar"))
     }
 
+    @Test fun otherLanguages() {
+        val de = RecipeImport.fromText("Pfannkuchen", "Pfannkuchen für 4 Personen\nZutaten:\n200 g Mehl\n2 Eier\n300 ml Milch\n1 Prise Salz\nZubereitung:\nAlles verrühren und in der Pfanne backen.")!!
+        assertTrue(de, de.contains("🍽 Serves 4\n## Ingredients\n☐ 200 g Mehl\n☐ 2 Eier\n☐ 300 ml Milch\n☐ 1 Prise Salz\n## Steps\n1. Alles verrühren"))
+        val es = RecipeImport.fromText("Tortilla", "Ingredientes (para 4 personas): 4 huevos • 500 g de patatas • 1 cebolla • aceite de oliva. Preparación: Pelar las patatas y freírlas con la cebolla.")!!
+        assertTrue(es, es.contains("☐ 4 huevos") && es.contains("☐ 500 g de patatas") && es.contains("## Steps\n1. Pelar"))
+        assertEquals("375 g Mehl", local.peel.android.model.Recipes.scale("250 g Mehl", 1.5))
+        assertEquals("3 EL Öl", local.peel.android.model.Recipes.scale("2 EL Öl", 1.5))
+    }
+
+    @Test fun processAlwaysFormats() {
+        val out = RecipeImport.process("Soup", "2 carrots\nsome water\nboil it all for 20 minutes then blend")
+        assertTrue(out, out.contains("## Ingredients\n☐ 2 carrots") && out.contains("## Steps"))
+    }
+
+    @Test fun ingredientIcons() {
+        assertEquals("🌾", local.peel.android.model.Recipes.iconFor("250 g flour"))
+        assertEquals("🌾", local.peel.android.model.Recipes.iconFor("200 g Mehl"))
+        assertEquals("🥚", local.peel.android.model.Recipes.iconFor("4 huevos"))
+        assertEquals("🧅", local.peel.android.model.Recipes.iconFor("1 cebolla"))
+        assertEquals("🧄", local.peel.android.model.Recipes.iconFor("2 cloves garlic"))
+    }
+
+    @Test fun chordSheets() {
+        assertEquals("[Am]Hello [G/B]there", local.peel.android.model.ChordSheets.fromUltimateGuitar("[tab][ch]Am[/ch]Hello [ch]G/B[/ch]there[/tab]"))
+        assertTrue(local.peel.android.model.Bucket.toggled("☐ See the northern lights").startsWith("☑ See the northern lights · done "))
+        assertEquals("☐ See the northern lights", local.peel.android.model.Bucket.toggled("☑ See the northern lights · done 18 Nov 2026"))
+    }
+
     @Test fun notARecipe() {
         assertNull(RecipeImport.fromText("Trip", "Had the best day at the beach with everyone, back home now ☀️"))
     }

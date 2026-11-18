@@ -189,8 +189,11 @@ fun NoteText(
     maxPieces: Int = Int.MAX_VALUE,
     skipTitle: Boolean = false,
     compact: Boolean = false,
+    chords: Boolean = false,
+    ingredientIcons: Boolean = false,
     onToggle: ((Int) -> Unit)? = null,
 ) {
+    val iconLines = remember(text, ingredientIcons) { if (ingredientIcons) local.peel.android.model.Recipes.ingredientLines(text).toSet() else emptySet() }
     val all = remember(text) { pieces(text) }
     val shown = all.filter { !(skipTitle && it is Piece.Line && it.isTitle) }
         .dropWhile { it is Piece.Line && it.info.content.isBlank() && it.info.kind == LineKind.PLAIN }
@@ -214,9 +217,11 @@ fun NoteText(
                     verticalAlignment = Alignment.Top,
                 ) {
                     if (info.isList) LineMarker(info, color, style, onToggle?.let { { it(piece.index) } })
+                    if (piece.index in iconLines) local.peel.android.model.Recipes.iconFor(info.content)?.let { Text("$it ", style = style) }
                     Text(
-                        Markup.styled(info.content, ink, bodyIsBold = piece.isTitle || style.fontWeight == FontWeight.Bold, clickableLinks = !compact).text,
-                        style = style,
+                        Markup.styled(info.content, ink, bodyIsBold = piece.isTitle || style.fontWeight == FontWeight.Bold, clickableLinks = !compact,
+                            chordColor = if (chords) color.popC else null).text,
+                        style = if (chords && !piece.isTitle) style.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace) else style,
                         maxLines = if (compact) 3 else Int.MAX_VALUE,
                         overflow = TextOverflow.Ellipsis,
                     )

@@ -108,8 +108,21 @@ fun RecipePanel(store: Store, note: Note, editor: EditorState, state: RecipeStat
                 style = PeelType.small.copy(fontSize = 11.5.sp, color = Ink.copy(alpha = 0.5f)),
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (Recipes.ingredientLines(note.text).none { note.text.lines()[it].length > 3 }) {
+            Text("Paste a recipe (any language) under the title and tap ✨ Process, or add ingredients one by one.",
+                style = PeelType.small.copy(fontSize = 12.sp, color = Ink.copy(alpha = 0.55f)))
+        }
+        Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PanelButton(if (state.cooking) "✏️ Edit" else "👩‍🍳 Cook", color, on = state.cooking) { state.cooking = !state.cooking }
+            // Paste a recipe in any language under the title, then tap Process.
+            if (!state.cooking) PanelButton("✨ Process", color) {
+                val text = editor.text
+                val first = text.substringBefore('\n')
+                val processed = if (first.length > 70) local.peel.android.model.RecipeImport.process("", text)
+                else local.peel.android.model.RecipeImport.process(first, text.substringAfter('\n', ""))
+                editor.load(processed)
+                store.update(note.id) { it.withText(processed) }
+            }
             PanelButton("🥕 Add ingredient", color) { picking = true }
             if (Recipes.ingredientLines(note.text).any { note.text.lines()[it].trimStart('\t').startsWith("☑") }) {
                 PanelButton("↺ Untick all", color) {

@@ -19,12 +19,14 @@ import local.peel.android.model.NoteColor
 
 // MARK: - The same choices as Peel's Settings on the Mac
 
-/** How notes are drawn (the Mac's themes; Midnight is Sticky in the dark). */
+/** How notes are drawn. Each one comes in light and dark. */
 enum class StyleChoice(val label: String) {
     /** See-through frosted paper, tinted with the note's colour. */
     GLASS("Glass"),
-    /** Coloured paper, like real stickies. */
-    STICKY("Sticky"),
+    /** Real sticky notes: coloured paper, washi tape, a little tilt, a folded corner. */
+    CUTE("Cute"),
+    /** Calm and minimal: white cards with a thin line of colour. */
+    SERIOUS("Serious"),
 }
 
 /** Light or dark, or whatever the phone is set to. */
@@ -73,6 +75,8 @@ object Prefs {
     val formatBar = mutableStateOf(FormatBarMode.EDITING)
     val noteSize = mutableStateOf(NoteSizeChoice.MEDIUM)
     val newColor = mutableStateOf(NoteColor.BUTTER)
+    /** New notes get a surprise colour. */
+    val randomColor = mutableStateOf(OnOff.ON)
     val pen = mutableStateOf(HighlightColor.YELLOW)
 
     fun load(context: Context) {
@@ -86,8 +90,8 @@ object Prefs {
         read(autoUpdate, "autoUpdate", OnOff.entries.toTypedArray())
         // Older versions had one "theme" setting.
         when (p.getString("theme", null)) {
-            "MIDNIGHT" -> { if (!p.contains("style")) style.value = StyleChoice.STICKY; if (!p.contains("appearance")) appearance.value = Appearance.DARK }
-            "STICKY" -> if (!p.contains("style")) style.value = StyleChoice.STICKY
+            "MIDNIGHT" -> { if (!p.contains("style")) style.value = StyleChoice.CUTE; if (!p.contains("appearance")) appearance.value = Appearance.DARK }
+            "STICKY" -> if (!p.contains("style")) style.value = StyleChoice.CUTE
         }
         read(font, "font", FontChoice.entries.toTypedArray())
         read(textSize, "textSize", TextSizeChoice.entries.toTypedArray())
@@ -96,6 +100,7 @@ object Prefs {
         read(formatBar, "formatBar", FormatBarMode.entries.toTypedArray())
         read(noteSize, "noteSize", NoteSizeChoice.entries.toTypedArray())
         read(newColor, "newColor", NoteColor.entries.toTypedArray())
+        read(randomColor, "randomColor", OnOff.entries.toTypedArray())
         read(pen, "pen", HighlightColor.entries.toTypedArray())
     }
 
@@ -103,7 +108,7 @@ object Prefs {
         state.value = value
         val key = when (state) {
             style -> "style"; appearance -> "appearance"; autoUpdate -> "autoUpdate"; font -> "font"; textSize -> "textSize"; pattern -> "pattern"; sort -> "sort"
-            formatBar -> "formatBar"; noteSize -> "noteSize"; newColor -> "newColor"; pen -> "pen"; else -> return
+            formatBar -> "formatBar"; noteSize -> "noteSize"; newColor -> "newColor"; randomColor -> "randomColor"; pen -> "pen"; else -> return
         }
         context?.getSharedPreferences(FILE, Context.MODE_PRIVATE)?.edit()?.putString(key, value.name)?.apply()
         // Widgets wear the theme too.
@@ -119,13 +124,25 @@ object Prefs {
         Appearance.AUTO -> systemDark
     }
 
-    fun look(systemDark: Boolean) = Look(dark = isDark(systemDark), glass = style.value == StyleChoice.GLASS)
+    fun look(systemDark: Boolean) = lookFor(isDark(systemDark), style.value)
+
+    fun lookFor(dark: Boolean, s: StyleChoice) = Look(dark = dark, glass = s == StyleChoice.GLASS, cute = s == StyleChoice.CUTE, serious = s == StyleChoice.SERIOUS)
+
+    /** The colour a new note starts with: a random one (not the same twice in a row), or your favourite. */
+    fun newNoteColor(): NoteColor {
+        if (randomColor.value == OnOff.OFF) return newColor.value
+        var pick: NoteColor
+        do { pick = NoteColor.entries.random() } while (pick == lastRandom && NoteColor.entries.size > 1)
+        lastRandom = pick
+        return pick
+    }
+    private var lastRandom: NoteColor? = null
 }
 
 // MARK: - Colours for the current theme
 
 /** What the colours are drawn for. */
-data class Look(val dark: Boolean = false, val glass: Boolean = false)
+data class Look(val dark: Boolean = false, val glass: Boolean = false, val cute: Boolean = false, val serious: Boolean = false)
 
 val LocalLook = staticCompositionLocalOf { Look() }
 
@@ -137,7 +154,11 @@ object Night {
     val card = Color(0xFF26222B)
 }
 
+private val SeriousLight = Color(0xFFFFFFFF)
+private val SeriousDark = Color(0xFF1C1C1F)
+
 fun NoteColor.paperFor(look: Look) = when {
+    look.serious -> if (look.dark) SeriousDark else SeriousLight
     look.dark && look.glass -> lerp(Night.base, edge, if (this == NoteColor.PAPER) 0.06f else 0.16f).copy(alpha = 0.72f)
     look.dark -> lerp(Night.base, edge, 0.10f)
     look.glass -> lerp(Color.White, paper, if (this == NoteColor.PAPER) 0.3f else 0.78f).copy(alpha = 0.7f)
@@ -145,14 +166,24 @@ fun NoteColor.paperFor(look: Look) = when {
 }
 
 fun NoteColor.stripFor(look: Look) = when {
+    look.serious -> Color.Transparent
     look.dark && look.glass -> edge.copy(alpha = 0.22f)
     look.dark -> lerp(paperFor(look), edge, 0.16f)
     look.glass -> edge.copy(alpha = if (this == NoteColor.PAPER) 0.22f else 0.38f)
     else -> strip
 }
 
-fun NoteColor.popFor(look: Look) = if (look.dark) edge else pop
-fun NoteColor.accentFor(look: Look) = if (look.dark) edge else accent
+fun NoteColor.popFor(look: Look) = when {
+    this == NoteColor.PAPER -> NoteColor.Gold
+    look.dark -> edge
+    else -> pop
+}
+fun NoteColor.accentFor(look: Look) = when {
+    this == NoteColor.PAPER -> NoteColor.Gold
+    look.serious -> if (look.dark) Night.ink.copy(alpha = 0.8f) else NoteColor.Ink.copy(alpha = 0.75f)
+    look.dark -> edge
+    else -> accent
+}
 fun inkFor(look: Look) = if (look.dark) Night.ink else NoteColor.Ink
 
 val NoteColor.paperC: Color @Composable @ReadOnlyComposable get() = paperFor(LocalLook.current)
@@ -170,19 +201,21 @@ val Cream: Color
     @Composable @ReadOnlyComposable get() = LocalLook.current.let {
         when {
             it.glass -> Color.Transparent
+            it.serious -> if (it.dark) Color(0xFF111113) else Color(0xFFF3F3F1)
             it.dark -> Night.chrome
             else -> NoteColor.Cream
         }
     }
 
 /** A solid version of the background, for sheets and the system bars. */
-val CreamSolid: Color @Composable @ReadOnlyComposable get() = if (LocalLook.current.dark) Night.chrome else NoteColor.Cream
+val CreamSolid: Color @Composable @ReadOnlyComposable get() = LocalLook.current.let { if (it.serious) (if (it.dark) Color(0xFF111113) else Color(0xFFF3F3F1)) else if (it.dark) Night.chrome else NoteColor.Cream }
 
 /** Little cards, pills and fields on the background. */
 val CardColor: Color
     @Composable @ReadOnlyComposable get() = LocalLook.current.let {
         when {
             it.dark && it.glass -> Color.White.copy(alpha = 0.08f)
+            it.serious -> if (it.dark) SeriousDark else SeriousLight
             it.dark -> Night.card
             it.glass -> Color.White.copy(alpha = 0.62f)
             else -> Color.White
@@ -206,6 +239,7 @@ fun androidx.compose.ui.Modifier.glassEdge(shape: androidx.compose.ui.graphics.S
     return when {
         look.glass && look.dark -> this.then(androidx.compose.ui.Modifier.border(1.dp, Color.White.copy(alpha = 0.12f), shape))
         look.glass -> this.then(androidx.compose.ui.Modifier.border(1.dp, Color.White.copy(alpha = 0.75f), shape))
+        look.serious -> this.then(androidx.compose.ui.Modifier.border(1.dp, (if (look.dark) Color.White else Color.Black).copy(alpha = if (look.dark) 0.08f else 0.07f), shape))
         look.dark -> this.then(androidx.compose.ui.Modifier.border(1.dp, Color.White.copy(alpha = 0.06f), shape))
         else -> this
     }

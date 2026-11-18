@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -101,18 +102,22 @@ fun PeelTheme(content: @Composable () -> Unit) {
 @Composable
 fun RoundCheckbox(checked: Boolean, color: Color, size: Dp = 20.dp, modifier: Modifier = Modifier) {
     val tickColor = if (LocalLook.current.dark) Night.base else Color.White
+    // Ticking pops the circle in with a little bounce and draws the tick.
+    val fill by androidx.compose.animation.core.animateFloatAsState(
+        if (checked) 1f else 0f,
+        androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 420f), label = "tick",
+    )
     Canvas(modifier.size(size)) {
         val d = this.size.minDimension
-        if (checked) {
-            drawCircle(color)
+        drawCircle(color.copy(alpha = 0.55f * (1f - fill.coerceIn(0f, 1f))), radius = d / 2 - 1.6.dp.toPx() / 2 - 0.8.dp.toPx() / 2, style = Stroke(1.6.dp.toPx()))
+        if (fill > 0.01f) {
+            drawCircle(color, radius = d / 2 * fill.coerceAtMost(1.15f))
             val tick = Path().apply {
                 moveTo(d * 0.28f, d * 0.52f)
                 lineTo(d * 0.44f, d * 0.67f)
                 lineTo(d * 0.73f, d * 0.36f)
             }
-            drawPath(tick, tickColor, style = Stroke(width = d * 0.13f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        } else {
-            drawCircle(color.copy(alpha = 0.55f), radius = d / 2 - 1.6.dp.toPx() / 2 - 0.8.dp.toPx() / 2, style = Stroke(1.6.dp.toPx()))
+            drawPath(tick, tickColor.copy(alpha = fill.coerceIn(0f, 1f)), style = Stroke(width = d * 0.13f, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
     }
 }
@@ -133,7 +138,8 @@ fun Bullet(level: Int, color: Color, modifier: Modifier = Modifier) {
 /** A pastel tag chip with its emoji. */
 @Composable
 fun TagChip(store: Store, tag: String, selected: Boolean = false, small: Boolean = false, onClick: (() -> Unit)? = null) {
-    val (background, text) = chipColors(store.tagColors(tag), LocalLook.current.dark)
+    val look = LocalLook.current
+    val (background, text) = if (look.serious) Ink.copy(alpha = 0.06f) to Ink.copy(alpha = 0.72f) else chipColors(store.tagColors(tag), look.dark)
     val shape = RoundedCornerShape(50)
     Row(
         Modifier

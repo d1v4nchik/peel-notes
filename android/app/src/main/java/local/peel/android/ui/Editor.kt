@@ -87,6 +87,45 @@ class EditorState(text: String) {
 
     private fun changed() = onChanged?.invoke()
 
+    // MARK: Undo / redo (one step per pause in typing)
+
+    private val past = ArrayDeque<String>()
+    private val future = ArrayDeque<String>()
+    private var snapshot: String? = null
+    var canUndo by mutableStateOf(false)
+        private set
+    var canRedo by mutableStateOf(false)
+        private set
+
+    /** Called after each pause in typing: remembers where you were. */
+    fun checkpoint() {
+        val now = text
+        val before = snapshot
+        if (before == null) { snapshot = now; return }
+        if (now == before) return
+        past.addLast(before)
+        if (past.size > 100) past.removeFirst()
+        future.clear()
+        snapshot = now
+        canUndo = true; canRedo = false
+    }
+
+    fun undo(): String? {
+        val back = past.removeLastOrNull() ?: return null
+        future.addLast(text)
+        load(back); snapshot = back
+        canUndo = past.isNotEmpty(); canRedo = true
+        return back
+    }
+
+    fun redo(): String? {
+        val next = future.removeLastOrNull() ?: return null
+        past.addLast(text)
+        load(next); snapshot = next
+        canUndo = true; canRedo = future.isNotEmpty()
+        return next
+    }
+
     fun focus(line: EditLine, cursor: Int) {
         pendingFocus = line.key to cursor
     }
@@ -229,9 +268,20 @@ class EditorState(text: String) {
         changed()
     }
 
+    /** Bucket lists stamp the date when something's done. */
+    var bucket = false
+
     fun toggleCheck(line: EditLine) {
         val info = line.info
         if (info.kind != LineKind.CHECK) return
+        if (bucket) {
+            val toggled = local.peel.android.model.Bucket.toggled(line.raw)
+            val newInfo = Markup.line(toggled)
+            line.prefix = newInfo.prefix
+            line.setContent(newInfo.content)
+            changed()
+            return
+        }
         line.prefix = Markup.prefix(LineKind.CHECK, info.level, checked = !info.checked)
         changed()
     }
@@ -312,11 +362,11 @@ class EditorState(text: String) {
 }
 
 /** Hides markup and styles the words, mapping cursor positions between the two. */
-private class MarkupTransformation(val ink: Color, val bold: Boolean) : VisualTransformation {
+private class MarkupTransformation(val ink: Color, val bold: Boolean, val chordColor: Color? = null) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
         val raw = text.text
         val hasZw = raw.startsWith(ZW)
-        val styled = Markup.styled(if (hasZw) raw.substring(1) else raw, ink, bold)
+        val styled = Markup.styled(if (hasZw) raw.substring(1) else raw, ink, bold, chordColor = chordColor)
         val shift = if (hasZw) 1 else 0
         return TransformedText(styled.text, object : OffsetMapping {
             override fun originalToTransformed(offset: Int) = if (offset < shift) 0 else styled.originalToVisible(offset - shift)
@@ -324,13 +374,14 @@ private class MarkupTransformation(val ink: Color, val bold: Boolean) : VisualTr
         })
     }
 
-    override fun equals(other: Any?) = other is MarkupTransformation && other.ink == ink && other.bold == bold
+    override fun equals(other: Any?) = other is MarkupTransformation && other.ink == ink && other.bold == bold && other.chordColor == chordColor
     override fun hashCode() = ink.hashCode() * 31 + bold.hashCode()
 }
 
 @OptIn(ExperimentalComposeUiApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun NoteEditor(state: EditorState, color: NoteColor, ink: Color = Ink) {
+fun NoteEditor(state: EditorState, color: NoteColor, ink: Color = Ink, chords: Boolean = false, ingredientIcons: Boolean = false) {
+    val iconLines = if (ingredientIcons) local.peel.android.model.Recipes.ingredientLines(state.text).toSet() else emptySet()
     val groups = Tables.groups(state.lines.map { it.raw })
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         var i = 0
@@ -348,18 +399,19 @@ fun NoteEditor(state: EditorState, color: NoteColor, ink: Color = Ink) {
                 i++
                 continue
             }
-            LineField(state, line, index == 0, color, ink)
+            LineField(state, line, index == 0, color, ink, chords, index in iconLines)
             i++
         }
     }
 }
 
 @Composable
-private fun LineField(state: EditorState, line: EditLine, isTitle: Boolean, color: NoteColor, ink: Color) {
+private fun LineField(state: EditorState, line: EditLine, isTitle: Boolean, color: NoteColor, ink: Color, chords: Boolean = false, icon: Boolean = false) {
     val info = line.info
     val style = lineStyle(info, isTitle, ink)
     val requester = remember(line.key) { FocusRequester() }
-    val transformation = remember(ink, style.fontWeight) { MarkupTransformation(ink, isTitle || style.fontWeight == FontWeight.Bold) }
+    val chordColor = if (chords) color.popC else null
+    val transformation = remember(ink, style.fontWeight, chordColor) { MarkupTransformation(ink, isTitle || style.fontWeight == FontWeight.Bold, chordColor) }
     LaunchedEffect(state.pendingFocus) {
         val pending = state.pendingFocus ?: return@LaunchedEffect
         if (pending.first == line.key) {
@@ -376,6 +428,7 @@ private fun LineField(state: EditorState, line: EditLine, isTitle: Boolean, colo
         verticalAlignment = Alignment.Top,
     ) {
         if (info.isList) LineMarker(info, color, style) { state.toggleCheck(line) }
+        if (icon) local.peel.android.model.Recipes.iconFor(line.content)?.let { Text("$it ", style = style) }
         BasicTextField(
             value = line.value,
             onValueChange = { state.onValueChange(line, it) },

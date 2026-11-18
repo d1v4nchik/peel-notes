@@ -22,6 +22,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import local.peel.android.model.Note
 import local.peel.android.model.NoteColor
+import local.peel.android.model.kind
+import local.peel.android.model.stringOrNull
 import local.peel.android.model.TagInfo
 import local.peel.android.model.Tags
 import java.io.File
@@ -156,6 +158,8 @@ class Store private constructor(private val context: Context) {
             val tabs = line.takeWhile { it == '\t' }
             val rest = line.drop(tabs.length)
             lines[lineIndex] = when {
+                // Bucket lists remember when you did it.
+                note.kind == "bucket" && (rest.startsWith("☐ ") || rest.startsWith("☑ ")) -> local.peel.android.model.Bucket.toggled(line)
                 rest.startsWith("☐ ") -> "$tabs☑ ${rest.drop(2)}"
                 rest.startsWith("☑ ") -> "$tabs☐ ${rest.drop(2)}"
                 else -> return@update note
@@ -217,7 +221,15 @@ class Store private constructor(private val context: Context) {
         name
     }.getOrNull()
 
-    fun imagesOf(note: Note): List<String> = (sync.images[note.id].orEmpty() + listOfNotNull(note.image)).distinct()
+    fun imagesOf(note: Note): List<String> = (sync.images[note.id].orEmpty() + filesOf(note)).distinct()
+
+    /** Every file a note uses: its picture, a video, carousel pictures, a cover. */
+    fun filesOf(note: Note): List<String> {
+        val embed = note.raw["embed"] as? JsonObject
+        val media = note.raw["media"] as? JsonObject
+        return (listOfNotNull(note.image, embed?.get("file")?.stringOrNull(), media?.get("cover")?.stringOrNull()) +
+            (embed?.get("images") as? JsonArray)?.mapNotNull { it.stringOrNull() }.orEmpty()).distinct()
+    }
 
     // MARK: Sync bookkeeping
 

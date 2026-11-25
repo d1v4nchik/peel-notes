@@ -19,15 +19,17 @@ enum class NoteColor(
     val edge: Color,
     val highlight: Color,
     val deep: Color,
+    /** The same paper at night: still clearly its colour, just dimmed, so a green note stays green in the dark. */
+    val night: Color,
 ) {
-    BUTTER("butter", "Butter", "🧈", hex(0xFFF4B8), hex(0xFBE58F), hex(0xFFC93C, 0.8f), hex(0xD99A00)),
-    PEACH("peach", "Peach", "🍑", hex(0xFFDCC2), hex(0xFFC79E), hex(0xFF9F68, 0.7f), hex(0xE8722E)),
-    BLUSH("blush", "Blush", "🌸", hex(0xFFD6E4), hex(0xFFBAD0), hex(0xFF8FB3, 0.7f), hex(0xE5487F)),
-    MINT("mint", "Mint", "🌿", hex(0xD3F3DF), hex(0xB2E6C6), hex(0x7FD9A2, 0.75f), hex(0x2FA266)),
-    SKY("sky", "Sky", "☁️", hex(0xD2E9FF), hex(0xB0D6FA), hex(0x7DBDF5, 0.75f), hex(0x2F80D8)),
-    LILAC("lilac", "Lilac", "🪻", hex(0xE6DBFF), hex(0xCFBDF9), hex(0xAE92F0, 0.65f), hex(0x8159DB)),
+    BUTTER("butter", "Butter", "🧈", hex(0xFFF4B8), hex(0xFBE58F), hex(0xFFC93C, 0.8f), hex(0xD99A00), hex(0x4A4128)),
+    PEACH("peach", "Peach", "🍑", hex(0xFFDCC2), hex(0xFFC79E), hex(0xFF9F68, 0.7f), hex(0xE8722E), hex(0x4F372B)),
+    BLUSH("blush", "Blush", "🌸", hex(0xFFD6E4), hex(0xFFBAD0), hex(0xFF8FB3, 0.7f), hex(0xE5487F), hex(0x4D2E3C)),
+    MINT("mint", "Mint", "🌿", hex(0xD3F3DF), hex(0xB2E6C6), hex(0x7FD9A2, 0.75f), hex(0x2FA266), hex(0x2B4636)),
+    SKY("sky", "Sky", "☁️", hex(0xD2E9FF), hex(0xB0D6FA), hex(0x7DBDF5, 0.75f), hex(0x2F80D8), hex(0x283D52)),
+    LILAC("lilac", "Lilac", "🪻", hex(0xE6DBFF), hex(0xCFBDF9), hex(0xAE92F0, 0.65f), hex(0x8159DB), hex(0x3A3152)),
     /** Clean white paper with golden accents, like the Notes app. */
-    PAPER("paper", "Notes", "📝", hex(0xFFFEFA), hex(0xF3EEE1), hex(0xFFE27A, 0.9f), hex(0xE2A100));
+    PAPER("paper", "Notes", "📝", hex(0xFFFEFA), hex(0xF3EEE1), hex(0xFFE27A, 0.9f), hex(0xE2A100), hex(0x2C2A26));
 
     /** Ticked checkboxes, bullets and numbers. */
     val pop: Color get() = if (this == PAPER) Gold else deep

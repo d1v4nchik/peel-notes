@@ -79,9 +79,29 @@ object Prefs {
     val randomColor = mutableStateOf(OnOff.ON)
     val pen = mutableStateOf(HighlightColor.YELLOW)
 
+    /** Which of Want to read / Reading / Read are showing on the Books shelf (and the same for Movies & shows). */
+    val bookStatuses = mutableStateOf(local.peel.android.model.Media.Status.entries.toSet())
+    val screenStatuses = mutableStateOf(local.peel.android.model.Media.Status.entries.toSet())
+
+    fun statusesFor(shelf: local.peel.android.model.Shelf) =
+        if (shelf == local.peel.android.model.Shelf.SCREEN) screenStatuses else bookStatuses
+
+    /** Turns one status on or off for a shelf, and remembers it. */
+    fun toggleStatus(shelf: local.peel.android.model.Shelf, status: local.peel.android.model.Media.Status) {
+        val state = statusesFor(shelf)
+        state.value = if (status in state.value) state.value - status else state.value + status
+        val key = if (shelf == local.peel.android.model.Shelf.SCREEN) "screenStatuses" else "bookStatuses"
+        context?.getSharedPreferences(FILE, Context.MODE_PRIVATE)?.edit()?.putString(key, state.value.joinToString(",") { it.name })?.apply()
+    }
+
     fun load(context: Context) {
         this.context = context.applicationContext
         val p = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        fun statuses(key: String) = p.getString(key, null)?.split(',')?.mapNotNull { n ->
+            local.peel.android.model.Media.Status.entries.firstOrNull { it.name == n }
+        }?.toSet()
+        statuses("bookStatuses")?.let { bookStatuses.value = it }
+        statuses("screenStatuses")?.let { screenStatuses.value = it }
         fun <T : Enum<T>> read(state: MutableState<T>, key: String, values: Array<T>) {
             p.getString(key, null)?.let { saved -> values.firstOrNull { it.name == saved }?.let { state.value = it } }
         }
@@ -157,20 +177,31 @@ object Night {
 private val SeriousLight = Color(0xFFFFFFFF)
 private val SeriousDark = Color(0xFF1C1C1F)
 
+/*
+ * The whole note is its colour, top to bottom, in every style and in the dark.
+ * The top strip is just a slightly deeper shade of the same paper, never a band of colour over grey.
+ */
 fun NoteColor.paperFor(look: Look) = when {
-    look.serious -> if (look.dark) SeriousDark else SeriousLight
-    look.dark && look.glass -> lerp(Night.base, edge, if (this == NoteColor.PAPER) 0.06f else 0.16f).copy(alpha = 0.72f)
-    look.dark -> lerp(Night.base, edge, 0.10f)
-    look.glass -> lerp(Color.White, paper, if (this == NoteColor.PAPER) 0.3f else 0.78f).copy(alpha = 0.7f)
+    look.dark && look.glass -> night.copy(alpha = 0.86f)
+    look.dark && look.serious -> lerp(SeriousDark, night, 0.75f)
+    look.dark -> night
+    look.serious -> lerp(SeriousLight, paper, if (this == NoteColor.PAPER) 0.6f else 0.55f)
+    look.glass -> lerp(Color.White, paper, if (this == NoteColor.PAPER) 0.4f else 0.85f).copy(alpha = 0.78f)
     else -> paper
 }
 
 fun NoteColor.stripFor(look: Look) = when {
-    look.serious -> Color.Transparent
-    look.dark && look.glass -> edge.copy(alpha = 0.22f)
-    look.dark -> lerp(paperFor(look), edge, 0.16f)
-    look.glass -> edge.copy(alpha = if (this == NoteColor.PAPER) 0.22f else 0.38f)
+    look.dark && look.glass -> lerp(night, edge, 0.14f).copy(alpha = 0.9f)
+    look.dark -> lerp(night, edge, 0.12f)
+    look.serious -> lerp(paperFor(look), edge, 0.35f)
+    look.glass -> lerp(Color.White, edge, if (this == NoteColor.PAPER) 0.5f else 0.95f).copy(alpha = 0.8f)
     else -> strip
+}
+
+/** A soft panel inside a note (recipe, bucket list, diary, book headers): the note's own colour, a step deeper. */
+fun NoteColor.panelFor(look: Look) = when {
+    look.dark -> edge.copy(alpha = 0.10f)
+    else -> deep.copy(alpha = if (this == NoteColor.PAPER) 0.07f else 0.08f)
 }
 
 fun NoteColor.popFor(look: Look) = when {
@@ -190,6 +221,7 @@ val NoteColor.paperC: Color @Composable @ReadOnlyComposable get() = paperFor(Loc
 val NoteColor.stripC: Color @Composable @ReadOnlyComposable get() = stripFor(LocalLook.current)
 val NoteColor.popC: Color @Composable @ReadOnlyComposable get() = popFor(LocalLook.current)
 val NoteColor.accentC: Color @Composable @ReadOnlyComposable get() = accentFor(LocalLook.current)
+val NoteColor.panelC: Color @Composable @ReadOnlyComposable get() = panelFor(LocalLook.current)
 
 val LocalDarkValue: Boolean @Composable @ReadOnlyComposable get() = LocalLook.current.dark
 

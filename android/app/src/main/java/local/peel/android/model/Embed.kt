@@ -105,4 +105,4 @@ data class Embed(
     }
 }
 
-val Note.embed: Embed? get() = Embed.of(this)
+val Note.embed: Embed? get() = memo("embed") { Embed.of(this) }

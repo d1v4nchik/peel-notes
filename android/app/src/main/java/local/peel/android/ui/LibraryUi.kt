@@ -45,6 +45,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -191,6 +193,48 @@ fun MediaSearchSheet(start: Media.Type, onAdded: (String) -> Unit) {
     }
 }
 
+// MARK: - The panel at the top of a special note
+
+/**
+ * Every special note (recipe, book, diary, bucket list, chords) keeps its controls in one soft panel,
+ * the note's own colour a step deeper, with a small label on top. Same shape, same spacing, everywhere.
+ */
+@Composable
+fun NotePanel(color: NoteColor, label: String? = null, trailing: String? = null, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(20.dp)).background(color.panelC)
+            .padding(horizontal = 14.dp, vertical = 12.dp).animateContentSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (label != null) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = PeelType.small.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.2.sp, color = color.popC), modifier = Modifier.weight(1f))
+            trailing?.let { Text(it, style = PeelType.small.copy(color = Ink.copy(alpha = 0.55f))) }
+        }
+        content()
+    }
+}
+
+/** A row of choices where one is picked (Want to read / Reading / Read). */
+@Composable
+fun Segmented(options: List<String>, selected: Int, color: NoteColor, onPick: (Int) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(Ink.copy(alpha = if (LocalLook.current.dark) 0.08f else 0.05f)).padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        options.forEachIndexed { i, label ->
+            val on = i == selected
+            Box(
+                Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (on) color.popC else Color.Transparent)
+                    .clickable { onPick(i) }.padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(label, maxLines = 1, style = PeelType.small.copy(fontWeight = FontWeight.Bold,
+                    color = if (on) (if (LocalLook.current.dark) Night.base else Color.White) else Ink.copy(alpha = 0.75f)))
+            }
+        }
+    }
+}
+
 // MARK: - A book / movie / show note
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -199,10 +243,10 @@ fun MediaHeader(store: Store, note: Note, media: Media) {
     val context = LocalContext.current
     val color = note.color
     var more by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).animateContentSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 4.dp).animateContentSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.Top) {
             media.cover?.let {
-                Box(Modifier.width(110.dp).height(165.dp).clip(RoundedCornerShape(10.dp)).background(Ink.copy(alpha = 0.06f))) {
+                Box(Modifier.width(110.dp).height(165.dp).shadow(6.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(Ink.copy(alpha = 0.06f))) {
                     NoteImage(store.imageFile(it), Modifier, maxHeight = 165)
                 }
                 Gap(14.dp)
@@ -221,22 +265,14 @@ fun MediaHeader(store: Store, note: Note, media: Media) {
                 StarRating(media.rating, color.popC) { r -> store.update(note.id) { it.withMedia(media.copy(rating = r)) } }
             }
         }
-        // Want / Reading / Read
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(Ink.copy(alpha = 0.05f)).padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Media.Status.entries.forEach { s ->
-                val on = media.status == s
-                Box(
-                    Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (on) color.popC else Color.Transparent)
-                        .clickable { store.update(note.id) { it.withMedia(media.moveTo(s)) } }.padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) { Text(media.statusLabel(s), style = PeelType.small.copy(fontWeight = FontWeight.Bold, color = if (on) Color.White else Ink)) }
+        // Want / Reading / Read: one of them, with the dates stamped for you.
+        NotePanel(color) {
+            Segmented(Media.Status.entries.map { media.statusLabel(it) }, Media.Status.entries.indexOf(media.status), color) { i ->
+                store.update(note.id) { it.withMedia(media.moveTo(Media.Status.entries[i])) }
             }
+            val dates = listOfNotNull(media.startedAt?.let { "Started ${pretty(it)}" }, media.finishedAt?.let { "Finished ${pretty(it)}" })
+            if (dates.isNotEmpty()) Text(dates.joinToString(" · "), style = PeelType.small.copy(color = Ink.copy(alpha = 0.55f)))
         }
-        val dates = listOfNotNull(media.startedAt?.let { "Started ${pretty(it)}" }, media.finishedAt?.let { "Finished ${pretty(it)}" })
-        if (dates.isNotEmpty()) Text(dates.joinToString(" · "), style = PeelType.small.copy(color = Ink.copy(alpha = 0.5f)))
         media.summary?.let {
             Text(
                 it, style = PeelType.small.copy(color = Ink.copy(alpha = 0.7f), fontSize = 13.5.sp, lineHeight = 19.sp),
@@ -247,7 +283,7 @@ fun MediaHeader(store: Store, note: Note, media: Media) {
         media.link?.let { link ->
             SmallPill("Open on ${media.siteLabel ?: "the web"}", color) { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
         }
-        Text("Your thoughts", style = PeelType.small.copy(fontWeight = FontWeight.Bold, color = Ink.copy(alpha = 0.45f)))
+        Text("Your thoughts", style = PeelType.small.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.2.sp, color = color.popC))
     }
 }
 
@@ -297,23 +333,23 @@ private class HalfShape(val fraction: Float) : androidx.compose.ui.graphics.Shap
 @Composable
 fun DiaryHeader(store: Store, note: Note, diary: Diary) {
     val color = note.color
-    Column(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    NotePanel(color, "📔 Diary") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SmallPill("‹", color) { store.update(note.id) { it.withDiary(diary.copy(date = LocalDate.parse(diary.date).minusDays(1).toString())) } }
-            Gap(8.dp)
-            Text(Diaries.heading(diary.date), style = PeelType.heading.copy(color = Ink), modifier = Modifier.weight(1f))
+            Text(Diaries.heading(diary.date), style = PeelType.heading.copy(color = Ink), modifier = Modifier.weight(1f),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             SmallPill("›", color) { store.update(note.id) { it.withDiary(diary.copy(date = LocalDate.parse(diary.date).plusDays(1).toString())) } }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Diaries.moods.forEach { m ->
                 val on = diary.mood == m
-                val grow by animateFloatAsState(if (on) 1.18f else 1f, spring(Spring.DampingRatioMediumBouncy), label = "mood")
+                val grow by animateFloatAsState(if (on) 1.15f else 1f, spring(Spring.DampingRatioMediumBouncy), label = "mood")
                 Box(
-                    Modifier.size(42.dp).scale(grow).clip(RoundedCornerShape(50))
-                        .background(if (on) color.popC.copy(alpha = 0.22f) else Ink.copy(alpha = 0.04f))
+                    Modifier.size(40.dp).scale(grow).clip(RoundedCornerShape(50))
+                        .background(if (on) color.popC.copy(alpha = 0.25f) else Color.Transparent)
                         .clickable { store.update(note.id) { it.withDiary(diary.copy(mood = if (on) null else m)) } },
                     contentAlignment = Alignment.Center,
-                ) { Text(m, fontSize = 22.sp) }
+                ) { Text(m, fontSize = 21.sp, modifier = Modifier.graphicsLayer { alpha = if (diary.mood == null || on) 1f else 0.55f }) }
             }
         }
     }
@@ -325,15 +361,11 @@ fun DiaryHeader(store: Store, note: Note, diary: Diary) {
 fun BucketHeader(note: Note) {
     val (done, total) = note.checkboxCount
     val progress by animateFloatAsState(if (total == 0) 0f else done.toFloat() / total, spring(Spring.DampingRatioLowBouncy), label = "bucket")
-    Column(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text("🪣 Bucket list", style = PeelType.small.copy(fontWeight = FontWeight.Bold, color = note.color.popC), modifier = Modifier.weight(1f))
-            Text(if (total == 0) "Add your dreams ✨" else "$done of $total done", style = PeelType.small.copy(color = Ink.copy(alpha = 0.6f)))
-        }
+    NotePanel(note.color, "🪣 Bucket list", if (total == 0) "Add your dreams ✨" else "$done of $total done") {
         Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)).background(Ink.copy(alpha = 0.07f))) {
             Box(Modifier.fillMaxWidth(progress).height(8.dp).clip(RoundedCornerShape(50)).background(note.color.popC))
         }
-        Text("Tick something off and Peel writes down the day you did it.", style = PeelType.small.copy(fontSize = 11.5.sp, color = Ink.copy(alpha = 0.4f)))
+        Text("Tick one off and Peel notes the day you did it.", style = PeelType.small.copy(fontSize = 11.5.sp, color = Ink.copy(alpha = 0.45f)))
     }
 }
 
@@ -344,11 +376,8 @@ fun ChordsHeader(store: Store, note: Note, editor: EditorState) {
     val context = LocalContext.current
     val chords = note.chords ?: return
     val color = note.color
-    Column(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("🎸 Chords", style = PeelType.small.copy(fontWeight = FontWeight.Bold, color = color.popC))
+    NotePanel(color, "🎸 Chords", listOfNotNull(chords.key?.let { "Key $it" }, chords.capo?.let { "Capo $it" }).joinToString(" · ").ifEmpty { null }) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            chords.key?.let { SmallPill("Key $it", color) {} }
-            chords.capo?.let { SmallPill("Capo $it", color) {} }
             SmallPill("♭ −1", color) { transpose(store, note, editor, -1) }
             SmallPill("♯ +1", color) { transpose(store, note, editor, +1) }
             chords.link?.let { link -> SmallPill("Open on Ultimate Guitar", color) { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) } }

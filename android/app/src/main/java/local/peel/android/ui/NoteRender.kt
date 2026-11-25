@@ -195,9 +195,12 @@ fun NoteText(
 ) {
     val iconLines = remember(text, ingredientIcons) { if (ingredientIcons) local.peel.android.model.Recipes.ingredientLines(text).toSet() else emptySet() }
     val all = remember(text) { pieces(text) }
-    val shown = all.filter { !(skipTitle && it is Piece.Line && it.isTitle) }
-        .dropWhile { it is Piece.Line && it.info.content.isBlank() && it.info.kind == LineKind.PLAIN }
-        .take(maxPieces)
+    val shown = remember(all, skipTitle, maxPieces) {
+        all.filter { !(skipTitle && it is Piece.Line && it.isTitle) }
+            .dropWhile { it is Piece.Line && it.info.content.isBlank() && it.info.kind == LineKind.PLAIN }
+            .take(maxPieces)
+    }
+    val chordColor = if (chords) color.popC else null
     Column(verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 3.dp)) {
         for (piece in shown) when (piece) {
             is Piece.Divider -> DividerLine(ink)
@@ -218,9 +221,12 @@ fun NoteText(
                 ) {
                     if (info.isList) LineMarker(info, color, style, onToggle?.let { { it(piece.index) } })
                     if (piece.index in iconLines) local.peel.android.model.Recipes.iconFor(info.content)?.let { Text("$it ", style = style) }
+                    val bold = piece.isTitle || style.fontWeight == FontWeight.Bold
+                    val styled = remember(info.content, ink, bold, compact, chordColor) {
+                        Markup.styled(info.content, ink, bodyIsBold = bold, clickableLinks = !compact, chordColor = chordColor).text
+                    }
                     Text(
-                        Markup.styled(info.content, ink, bodyIsBold = piece.isTitle || style.fontWeight == FontWeight.Bold, clickableLinks = !compact,
-                            chordColor = if (chords) color.popC else null).text,
+                        styled,
                         style = if (chords && !piece.isTitle) style.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace) else style,
                         maxLines = if (compact) 3 else Int.MAX_VALUE,
                         overflow = TextOverflow.Ellipsis,

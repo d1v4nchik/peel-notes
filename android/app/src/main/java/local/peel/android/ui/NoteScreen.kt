@@ -267,7 +267,6 @@ fun NoteScreen(store: Store, noteId: String, onClose: () -> Unit, onTossed: (Str
             val isRecipe = Recipes.isRecipe(note)
             if (isRecipe) {
                 RecipePanel(store, note, editor, recipe)
-                Spacer(Modifier.height(10.dp))
             }
             if (isRecipe && recipe.cooking) {
                 // Cook mode: amounts scaled for your table, tap ingredients as you gather them.
@@ -327,26 +326,50 @@ fun NoteScreen(store: Store, noteId: String, onClose: () -> Unit, onTossed: (Str
     }
 }
 
+/** Pictures already decoded, so scrolling back up the grid doesn't decode them again. */
+private val noteImages = object : android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(
+    (Runtime.getRuntime().maxMemory() / 8).toInt().coerceAtMost(48 * 1024 * 1024),
+) {
+    override fun sizeOf(key: String, value: androidx.compose.ui.graphics.ImageBitmap) = value.width * value.height * 4
+}
+
+/**
+ * A picture from Peel's folder. It's decoded off the main thread, at about the size it's shown,
+ * so opening the app or scrolling never waits on a big photo.
+ */
 @Composable
 fun NoteImage(file: File, modifier: Modifier = Modifier, maxHeight: Int = 320) {
-    val bitmap = remember(file.path, file.lastModified()) {
-        runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(file.path, bounds)
-            var sample = 1
-            while (bounds.outWidth / sample > 1400) sample *= 2
-            BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
-        }.getOrNull()
+    // Cards (short) get a small decode; a note's own picture gets a sharper one.
+    val maxWidth = if (maxHeight <= 240) 700 else 1400
+    val key = file.path + "@" + maxWidth
+    val bitmap by androidx.compose.runtime.produceState(noteImages.get(key), key) {
+        // A picture still coming over from the Mac shows up as soon as it lands.
+        var tries = 0
+        while (value == null && tries++ < 40) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                if (!file.exists() || file.length() == 0L) return@withContext null
+                runCatching {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(file.path, bounds)
+                    var sample = 1
+                    while (bounds.outWidth / (sample * 2) >= maxWidth) sample *= 2
+                    BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+                }.getOrNull()?.also { noteImages.put(key, it) }
+            }
+            if (value == null) delay(3_000)
+        }
     }
-    if (bitmap == null) {
+    val image = bitmap
+    val onDisk = remember(key, image) { image != null || file.exists() }
+    if (image == null) {
         Box(
-            modifier.fillMaxWidth().heightIn(min = 80.dp).clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.05f)),
+            modifier.fillMaxWidth().heightIn(min = 80.dp).clip(RoundedCornerShape(14.dp)).background(Ink.copy(alpha = 0.05f)),
             contentAlignment = Alignment.Center,
-        ) { Text("🖼 picture is on its way…", style = PeelType.small.copy(color = Ink.copy(alpha = 0.5f))) }
+        ) { if (!onDisk) Text("🖼 picture is on its way…", style = PeelType.small.copy(color = Ink.copy(alpha = 0.5f))) }
         return
     }
     Image(
-        bitmap, null,
+        image, null,
         contentScale = ContentScale.Crop,
         modifier = modifier
             .padding(bottom = 10.dp)
@@ -354,6 +377,11 @@ fun NoteImage(file: File, modifier: Modifier = Modifier, maxHeight: Int = 320) {
             .heightIn(max = maxHeight.dp)
             .clip(RoundedCornerShape(14.dp)),
     )
+}
+
+/** Forget a picture we decoded (when the file under that name changes, e.g. a sync brought a new one). */
+fun forgetNoteImage(name: String) {
+    noteImages.snapshot().keys.filter { it.substringBeforeLast('@').endsWith("/$name") }.forEach { noteImages.remove(it) }
 }
 
 @Composable

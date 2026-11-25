@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -57,6 +59,7 @@ import local.peel.android.model.icon
 import local.peel.android.model.Recipes
 import local.peel.android.model.Shelf
 import local.peel.android.model.Media
+import local.peel.android.model.chords
 import kotlinx.serialization.json.JsonPrimitive
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -89,8 +92,9 @@ fun NotesScreen(
     var tag by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
     var shelf by remember { mutableStateOf(Shelf.ALL) }
-    var mediaStatus by remember { mutableStateOf<Media.Status?>(null) }
     var mediaSheet by remember { mutableStateOf<Media.Type?>(null) }
+    val statuses = Prefs.statusesFor(shelf).value
+    val sort = Prefs.sort.value
 
     /** Starts a special note (diary, bucket list, chord sheet) and opens it. */
     fun startKind(kind: String) {
@@ -107,34 +111,69 @@ fun NotesScreen(
         onOpen(note.id)
     }
 
-    val visible = notes
-        .filter { !it.isBlank }
-        .filter { tag == null || tag in it.allTags }
-        .filter { shelf.holds(it) }
-        .filter { mediaStatus == null || it.media?.status == mediaStatus }
-        .filter { q -> query.isBlank() || q.text.contains(query, ignoreCase = true) || q.tags.any { it.contains(query, true) } }
-        .let { list ->
-            when (Prefs.sort.value) {
-                SortChoice.EDITED -> list.sortedByDescending { it.updatedAt }
-                SortChoice.CREATED -> list.sortedByDescending { it.createdAt }
-                SortChoice.TITLE -> list.sortedBy { it.title.lowercase() }
-                SortChoice.COLOR -> list.sortedWith(compareBy<Note> { it.color.ordinal }.thenByDescending { it.updatedAt })
-            }
+    /** "＋ New …" on each shelf makes the right kind of note. */
+    fun startOn(s: Shelf) {
+        when (s) {
+            Shelf.RECIPES -> onNewRecipe()
+            Shelf.BOOKS -> mediaSheet = Media.Type.BOOK
+            Shelf.SCREEN -> mediaSheet = Media.Type.MOVIE
+            Shelf.BUCKET -> startKind("bucket")
+            Shelf.DIARY -> startKind("diary")
+            Shelf.CHORDS -> startKind("chords")
+            else -> onNew(Prefs.newNoteColor())
         }
-        .let { list -> if (shelf == Shelf.DIARY) list.sortedByDescending { it.diary?.date } else list }
-    val stickies = visible.filter { it.isOpen }
-    val saved = visible.filter { !it.isOpen }
-    val tagsInUse = (library.map { it.name } + notes.flatMap { it.allTags }).distinct().filter { t -> notes.any { t in it.allTags } }
+    }
+
+    // Worked out only when the notes or a filter change, not on every frame.
+    val counts = remember(notes) { Shelf.entries.associateWith { s -> notes.count { !it.isBlank && s.holds(it) } } }
+    val statusCounts = remember(notes, shelf) {
+        Media.Status.entries.associateWith { st -> notes.count { !it.isBlank && shelf.holds(it) && it.media?.status == st } }
+    }
+    val visible = remember(notes, query, tag, shelf, statuses, sort) {
+        notes.asSequence()
+            .filter { !it.isBlank }
+            .filter { shelf.holds(it) }
+            .filter { tag == null || tag in it.allTags }
+            .filter { !shelf.hasStatus || it.media?.status in statuses }
+            .filter { q -> query.isBlank() || q.text.contains(query, ignoreCase = true) || q.tags.any { it.contains(query, true) } }
+            .toList()
+            .let { list ->
+                when (sort) {
+                    SortChoice.EDITED -> list.sortedByDescending { it.updatedAt }
+                    SortChoice.CREATED -> list.sortedByDescending { it.createdAt }
+                    SortChoice.TITLE -> list.sortedBy { it.title.lowercase() }
+                    SortChoice.COLOR -> list.sortedWith(compareBy<Note> { it.color.ordinal }.thenByDescending { it.updatedAt })
+                }
+            }
+            .let { list -> if (shelf == Shelf.DIARY) list.sortedByDescending { it.diary?.date } else list }
+    }
+    // The grid's sections: a heading and its notes.
+    val sections: List<GridSection> = remember(visible, shelf) {
+        when {
+            shelf == Shelf.ALL -> listOf(
+                GridSection("Stickies", "on your Mac's desktop", visible.filter { it.isOpen }),
+                GridSection("Saved", null, visible.filter { !it.isOpen }),
+            )
+            shelf.hasStatus -> listOf(Media.Status.DOING, Media.Status.WANT, Media.Status.DONE).map { st ->
+                visible.filter { it.media?.status == st }.let { GridSection(shelf.statusLabel(st), "${it.size}", it) }
+            }
+            else -> listOf(GridSection("", null, visible))
+        }.filter { it.notes.isNotEmpty() }
+    }
+    val tagsInUse = remember(notes, library) {
+        val used = notes.flatMapTo(HashSet()) { it.allTags }
+        (library.map { it.name } + used).distinct().filter { it in used }
+    }
 
     Box(Modifier.fillMaxSize().background(Cream)) {
         LazyVerticalStaggeredGrid(
-            columns = StaggeredGridCells.Fixed(Prefs.noteSize.value.columns),
+            columns = StaggeredGridCells.Fixed(if (shelf.hasStatus) maxOf(2, Prefs.noteSize.value.columns) else Prefs.noteSize.value.columns),
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 120.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalItemSpacing = 12.dp,
             modifier = Modifier.fillMaxSize(),
         ) {
-            item(span = StaggeredGridItemSpan.FullLine) {
+            item(span = StaggeredGridItemSpan.FullLine, key = "header", contentType = "header") {
                 Column(Modifier.statusBarsPadding().padding(top = 14.dp, start = 4.dp, end = 4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Peel", style = PeelType.title.copy(fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = Ink))
@@ -162,122 +201,99 @@ fun NotesScreen(
                             textStyle = PeelType.body.copy(color = Ink), cursorBrush = SolidColor(NoteColor.Heart),
                             modifier = Modifier.weight(1f),
                             decorationBox = { inner ->
-                                Box { if (query.isEmpty()) Text("Search notes", style = PeelType.body.copy(color = Ink.copy(alpha = 0.35f))); inner() }
+                                Box {
+                                    if (query.isEmpty()) Text(
+                                        if (shelf == Shelf.ALL) "Search notes" else "Search ${shelf.label.lowercase()}",
+                                        style = PeelType.body.copy(color = Ink.copy(alpha = 0.35f)),
+                                    )
+                                    inner()
+                                }
                             },
                         )
+                        if (query.isNotEmpty()) Text(
+                            "✕", style = PeelType.small.copy(color = Ink.copy(alpha = 0.45f)),
+                            modifier = Modifier.clip(RoundedCornerShape(50)).clickable { query = "" }.padding(horizontal = 6.dp),
+                        )
                     }
-                    // The library's shelves.
-                    Spacer(Modifier.height(10.dp))
+                    // The library's shelves: always the main ones, the rest once you have something on them.
+                    Spacer(Modifier.height(12.dp))
                     val shelves = Shelf.entries.filter { s ->
-                        s in setOf(Shelf.ALL, Shelf.RECIPES, Shelf.BOOKS, Shelf.SCREEN) || s == shelf || notes.any { s.holds(it) }
+                        s in setOf(Shelf.ALL, Shelf.RECIPES, Shelf.BOOKS, Shelf.SCREEN) || s == shelf || (counts[s] ?: 0) > 0
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(shelves) { s ->
-                            val on = s == shelf
-                            Text(
-                                s.label,
-                                style = PeelType.small.copy(fontWeight = FontWeight.Bold, color = if (on) CreamSolid else Ink.copy(alpha = 0.75f)),
-                                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) Ink.copy(alpha = 0.85f) else Color.Transparent)
-                                    .clickable { shelf = s; mediaStatus = null }.padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
+                        items(shelves, key = { it.name }) { s ->
+                            ShelfChip(s, s == shelf) { shelf = s; tag = null }
                         }
                     }
-                    if (shelf == Shelf.BOOKS || shelf == Shelf.SCREEN) {
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            val book = shelf == Shelf.BOOKS
-                            listOf(null, Media.Status.WANT, Media.Status.DOING, Media.Status.DONE).forEach { st ->
-                                val label = when (st) { null -> "All"; Media.Status.WANT -> if (book) "Want to read" else "Watchlist"
-                                    Media.Status.DOING -> if (book) "Reading" else "Watching"; Media.Status.DONE -> if (book) "Read" else "Watched" }
-                                TagLikePill(label, mediaStatus == st) { mediaStatus = st }
+                    if (shelf.hasStatus) {
+                        // Want to read / Reading / Read: each one on or off, as many as you like.
+                        Spacer(Modifier.height(10.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Media.Status.entries.forEach { st ->
+                                StatusToggle(shelf.statusLabel(st), statusCounts[st] ?: 0, st in statuses) { Prefs.toggleStatus(shelf, st) }
                             }
-                            Spacer(Modifier.weight(1f))
-                            PillButton("＋ Add", NoteColor.Heart, Color.White) { mediaSheet = if (book) Media.Type.BOOK else Media.Type.MOVIE }
                         }
                     }
-                    if (tagsInUse.isNotEmpty() && shelf == Shelf.ALL) {
+                    if (shelf == Shelf.ALL && tagsInUse.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            items(tagsInUse) { t -> TagChip(store, t, selected = tag == t) { tag = if (tag == t) null else t } }
+                            items(tagsInUse, key = { it }) { t -> TagChip(store, t, selected = tag == t) { tag = if (tag == t) null else t } }
                         }
+                    }
+                    if (shelf != Shelf.ALL) {
+                        Spacer(Modifier.height(12.dp))
+                        NewOnShelf(shelf) { startOn(shelf) }
                     }
                 }
             }
 
             if (visible.isEmpty()) {
-                item(span = StaggeredGridItemSpan.FullLine) { EmptyState(query.isNotBlank() || tag != null) }
-            }
-            if (shelf != Shelf.ALL) {
-                items(visible, key = { it.id }) { Box(Modifier.animateItem()) { NoteCard(store, it) { onOpen(it.id) } } }
-            } else {
-                if (stickies.isNotEmpty()) {
-                    item(span = StaggeredGridItemSpan.FullLine, key = "h-stickies") { Section("Stickies", "on your Mac's desktop") }
-                    items(stickies, key = { it.id }) { Box(Modifier.animateItem()) { NoteCard(store, it) { onOpen(it.id) } } }
+                item(span = StaggeredGridItemSpan.FullLine, key = "empty", contentType = "empty") {
+                    EmptyState(shelf, filtered = query.isNotBlank() || tag != null, nothingOn = shelf.hasStatus && statuses.isEmpty())
                 }
-                if (saved.isNotEmpty()) {
-                    item(span = StaggeredGridItemSpan.FullLine, key = "h-saved") { Section("Saved", null) }
-                    items(saved, key = { it.id }) { Box(Modifier.animateItem()) { NoteCard(store, it) { onOpen(it.id) } } }
+            }
+            sections.forEach { section ->
+                if (section.title.isNotEmpty()) {
+                    item(span = StaggeredGridItemSpan.FullLine, key = "h-${section.title}", contentType = "section") {
+                        Section(section.title, section.subtitle)
+                    }
+                }
+                items(section.notes, key = { it.id }, contentType = { "note" }) { note ->
+                    Box(Modifier.animateItem()) { NoteCard(store, note) { onOpen(note.id) } }
                 }
             }
         }
 
-        // New note: tap for your default colour, hold to pick one (or a recipe).
+        // New note: tap for a new note, hold to pick a kind (recipe, book…) or a colour.
         val look = LocalLook.current
         val fab = when { look.dark -> Night.ink; look.glass || look.serious -> NoteColor.Ink.copy(alpha = 0.86f); else -> NoteColor.Heart }
+        if (picking) {
+            // Tapping anywhere else closes the menu.
+            Box(
+                Modifier.fillMaxSize().clickable(
+                    indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                ) { picking = false },
+            )
+        }
         Column(
             Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp),
             horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             androidx.compose.animation.AnimatedVisibility(
                 picking,
-                enter = androidx.compose.animation.scaleIn(transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f)) + androidx.compose.animation.fadeIn(),
-                exit = androidx.compose.animation.scaleOut(transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f)) + androidx.compose.animation.fadeOut(),
+                enter = androidx.compose.animation.scaleIn(initialScale = 0.85f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f)) + androidx.compose.animation.fadeIn(),
+                exit = androidx.compose.animation.scaleOut(targetScale = 0.85f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f)) + androidx.compose.animation.fadeOut(),
             ) {
-                Column(
-                    Modifier.shadow(8.dp, RoundedCornerShape(24.dp)).clip(RoundedCornerShape(24.dp)).background(CreamSolid)
-                        .glassEdge(RoundedCornerShape(24.dp)).padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf(
-                        "🍳" to "Recipe", "📚" to "Book", "🎬" to "Movie or show", "📔" to "Diary entry", "🪣" to "Bucket list", "🎸" to "Chord sheet",
-                    ).forEach { (emoji, label) ->
-                        Row(
-                            Modifier.clip(RoundedCornerShape(50)).clickable {
-                                picking = false
-                                when (label) {
-                                    "Recipe" -> onNewRecipe()
-                                    "Book" -> mediaSheet = Media.Type.BOOK
-                                    "Movie or show" -> mediaSheet = Media.Type.MOVIE
-                                    "Diary entry" -> startKind("diary")
-                                    "Bucket list" -> startKind("bucket")
-                                    else -> startKind("chords")
-                                }
-                            }.padding(horizontal = 6.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) { Text(emoji, fontSize = 18.sp) }
-                            Gap(8.dp)
-                            Text(label, style = PeelType.small.copy(fontWeight = FontWeight.SemiBold))
-                        }
-                    }
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.copy(alpha = 0.08f)))
-                    NoteColor.entries.forEach { c ->
-                        Row(
-                            Modifier.clip(RoundedCornerShape(50)).clickable { picking = false; onNew(c) }.padding(horizontal = 6.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ColorDot(c, false, 26.dp) { picking = false; onNew(c) }
-                            Gap(8.dp)
-                            Text(c.label, style = PeelType.small.copy(fontWeight = FontWeight.SemiBold))
-                        }
-                    }
-                }
+                NewMenu(
+                    onKind = { s -> picking = false; startOn(s) },
+                    onColor = { c -> picking = false; onNew(c) },
+                )
             }
             Box(
                 Modifier
                     .size(58.dp)
-                    .shadow(8.dp, RoundedCornerShape(50), ambientColor = fab.copy(alpha = 0.5f), spotColor = fab.copy(alpha = 0.5f))
+                    .shadow(10.dp, RoundedCornerShape(50), ambientColor = fab.copy(alpha = 0.5f), spotColor = fab.copy(alpha = 0.5f))
                     .clip(RoundedCornerShape(50))
                     .background(fab)
                     .glassEdge(RoundedCornerShape(50))
@@ -296,37 +312,128 @@ fun NotesScreen(
     }
 }
 
+/** A heading in the grid and the notes under it. */
+private class GridSection(val title: String, val subtitle: String?, val notes: List<Note>)
+
+/** One shelf along the top: "📚 Books". */
 @Composable
-private fun AllChip(selected: Boolean, onClick: () -> Unit) {
-    Text(
-        "All", style = PeelType.small.copy(fontWeight = FontWeight.SemiBold, color = if (selected) CreamSolid else Ink),
-        modifier = Modifier.clip(RoundedCornerShape(50)).background(if (selected) Ink.copy(alpha = 0.8f) else CardColor)
-            .glassEdge(RoundedCornerShape(50))
-            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 5.dp),
-    )
+private fun ShelfChip(shelf: Shelf, on: Boolean, onClick: () -> Unit) {
+    val look = LocalLook.current
+    Row(
+        Modifier.clip(RoundedCornerShape(50))
+            .background(if (on) Ink.copy(alpha = if (look.dark) 0.9f else 0.85f) else CardColor)
+            .let { if (on) it else it.glassEdge(RoundedCornerShape(50)) }
+            .clickable(onClick = onClick)
+            .padding(start = 10.dp, end = 13.dp, top = 7.dp, bottom = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(shelf.emoji, fontSize = 14.sp)
+        Gap(6.dp)
+        Text(shelf.label, style = PeelType.small.copy(fontWeight = FontWeight.Bold, color = if (on) CreamSolid else Ink.copy(alpha = 0.8f)))
+    }
 }
 
+/** Want to read / Reading / Read, each switched on or off by itself. */
 @Composable
-private fun Section(title: String, subtitle: String?) {
-    Row(Modifier.padding(start = 6.dp, top = 10.dp), verticalAlignment = Alignment.Bottom) {
-        Text(title, style = PeelType.small.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp, letterSpacing = 0.4.sp, color = Ink.copy(alpha = 0.8f)))
-        if (subtitle != null) {
-            Gap(6.dp)
-            Text(subtitle, style = PeelType.small.copy(color = Ink.copy(alpha = 0.45f)))
+private fun StatusToggle(label: String, count: Int, on: Boolean, onClick: () -> Unit) {
+    val accent = Ink
+    Row(
+        Modifier.clip(RoundedCornerShape(50))
+            .background(if (on) accent.copy(alpha = if (LocalLook.current.dark) 0.16f else 0.09f) else Color.Transparent)
+            .border(1.dp, accent.copy(alpha = if (on) 0f else 0.16f), RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RoundCheckbox(on, accent.copy(alpha = 0.85f), 16.dp)
+        Gap(6.dp)
+        Text(label, style = PeelType.small.copy(fontWeight = FontWeight.SemiBold, color = Ink.copy(alpha = if (on) 0.9f else 0.5f)))
+        if (count > 0) {
+            Gap(5.dp)
+            Text("$count", style = PeelType.small.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Ink.copy(alpha = if (on) 0.45f else 0.3f)))
+        }
+    }
+}
+
+/** "＋ New recipe", "＋ Add a book"… at the top of a shelf. */
+@Composable
+private fun NewOnShelf(shelf: Shelf, onClick: () -> Unit) {
+    val label = when (shelf) {
+        Shelf.RECIPES -> "New recipe"; Shelf.BOOKS -> "Add a book"; Shelf.SCREEN -> "Add a movie or show"
+        Shelf.BUCKET -> "New bucket list"; Shelf.DIARY -> "Write today's entry"; Shelf.CHORDS -> "New chord sheet"
+        else -> "New note"
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .border(1.5.dp, Ink.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("＋", style = PeelType.small.copy(fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Ink.copy(alpha = 0.55f)))
+        Gap(8.dp)
+        Text(label, style = PeelType.small.copy(fontWeight = FontWeight.SemiBold, color = Ink.copy(alpha = 0.65f)))
+    }
+}
+
+/** Held +: what kind of note, or which colour. */
+@Composable
+private fun NewMenu(onKind: (Shelf) -> Unit, onColor: (NoteColor) -> Unit) {
+    val shape = RoundedCornerShape(26.dp)
+    Column(
+        Modifier.width(272.dp).shadow(12.dp, shape).clip(shape).background(CreamSolid).glassEdge(shape).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val kinds = listOf(Shelf.RECIPES, Shelf.BOOKS, Shelf.SCREEN, Shelf.DIARY, Shelf.BUCKET, Shelf.CHORDS)
+        kinds.chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { s ->
+                    Column(
+                        Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(CardColor).clickable { onKind(s) }
+                            .padding(vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(s.emoji, fontSize = 20.sp)
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            when (s) { Shelf.RECIPES -> "Recipe"; Shelf.BOOKS -> "Book"; Shelf.SCREEN -> "Movie"; Shelf.DIARY -> "Diary"; Shelf.BUCKET -> "Bucket list"; else -> "Chords" },
+                            style = PeelType.small.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Ink.copy(alpha = 0.8f)),
+                        )
+                    }
+                }
+            }
+        }
+        Text("Or a plain note", style = PeelType.small.copy(fontSize = 11.5.sp, color = Ink.copy(alpha = 0.45f)), modifier = Modifier.padding(start = 4.dp, top = 4.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            NoteColor.entries.forEach { c -> ColorDot(c, false, 30.dp) { onColor(c) } }
         }
     }
 }
 
 @Composable
-private fun EmptyState(filtered: Boolean) {
-    Column(Modifier.fillMaxWidth().padding(top = 70.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(if (filtered) "🔍" else "🌷", fontSize = 32.sp)
+private fun Section(title: String, subtitle: String?) {
+    Row(Modifier.padding(start = 6.dp, top = 12.dp, bottom = 2.dp), verticalAlignment = Alignment.Bottom) {
+        Text(title, style = PeelType.small.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp, letterSpacing = 0.3.sp, color = Ink.copy(alpha = 0.8f)))
+        if (subtitle != null) {
+            Gap(6.dp)
+            Text(subtitle, style = PeelType.small.copy(color = Ink.copy(alpha = 0.4f)))
+        }
+    }
+}
+
+@Composable
+private fun EmptyState(shelf: Shelf, filtered: Boolean, nothingOn: Boolean) {
+    val (emoji, title, hint) = when {
+        nothingOn -> Triple(shelf.emoji, "Everything's switched off",
+            "Turn on ${shelf.statusLabel(Media.Status.WANT)}, ${shelf.statusLabel(Media.Status.DOING)} or ${shelf.statusLabel(Media.Status.DONE)}")
+        filtered -> Triple("🔍", "Nothing matches", "Try another word or tag")
+        shelf == Shelf.ALL -> Triple("🌷", "No notes yet", "Tap + to write one, or pair with your Mac")
+        else -> Triple(shelf.emoji, "Nothing here yet", "Tap the button above to start")
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(emoji, fontSize = 32.sp)
         Spacer(Modifier.height(10.dp))
-        Text(if (filtered) "Nothing matches" else "No notes yet", style = PeelType.heading.copy(color = Ink))
-        Text(
-            if (filtered) "Try another word or tag" else "Tap + to write one, or pair with your Mac",
-            style = PeelType.small.copy(color = Ink.copy(alpha = 0.5f)),
-        )
+        Text(title, style = PeelType.heading.copy(color = Ink))
+        Text(hint, style = PeelType.small.copy(color = Ink.copy(alpha = 0.5f)), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 
@@ -357,38 +464,42 @@ fun NoteCard(store: Store, note: Note, onClick: () -> Unit) {
     val color = note.color
     val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, spring(dampingRatio = 0.55f, stiffness = 500f), label = "press")
+    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, spring(dampingRatio = 0.6f, stiffness = 600f), label = "press")
     // Cute notes sit a little crooked, like real ones stuck on a wall.
     val tilt = if (look.cute) (((note.id.hashCode() % 7) + 7) % 7 - 3) * 0.5f else 0f
-    val shape = when { look.cute -> RoundedCornerShape(3.dp); look.serious -> RoundedCornerShape(12.dp); else -> RoundedCornerShape(18.dp) }
+    val shape = when { look.cute -> RoundedCornerShape(4.dp); look.serious -> RoundedCornerShape(14.dp); else -> RoundedCornerShape(22.dp) }
     val media = note.media
-    val diary = note.diary
-    val bar = color.popC
+    val paper = color.paperC
+    // Liquid glass: a soft light along the top of the pane.
+    val sheen = if (look.glass) Color.White.copy(alpha = if (look.dark) 0.07f else 0.5f) else Color.Transparent
 
     Box(Modifier.graphicsLayer { scaleX = scale; scaleY = scale; rotationZ = tilt }.padding(top = if (look.cute) 6.dp else 0.dp)) {
         Column(
             Modifier
-                .shadow(if (look.cute) 6.dp else if (look.glass || look.serious) 0.dp else 3.dp, shape,
+                .shadow(if (look.cute) 6.dp else if (look.glass) 0.dp else 1.dp, shape,
                     ambientColor = color.deep.copy(alpha = 0.3f), spotColor = color.deep.copy(alpha = 0.3f))
                 .clip(shape)
-                .background(color.paperC)
+                .background(paper)
+                .drawBehind {
+                    if (sheen.alpha > 0f) drawRect(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(listOf(sheen, Color.Transparent), endY = size.height * 0.45f),
+                    )
+                }
                 .glassEdge(shape)
-                .let { if (look.serious) it.drawBehind { drawRect(bar, size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height)) } else it }
                 .clickable(interaction, androidx.compose.material3.ripple(), onClick = onClick),
         ) {
-            if (!look.serious && !look.cute) Box(Modifier.fillMaxWidth().height(if (look.glass) 4.dp else 7.dp).background(color.stripC))
             Column(
-                Modifier.padding(start = if (look.serious) 16.dp else 13.dp, end = 13.dp, top = if (look.cute) 16.dp else 11.dp, bottom = 11.dp),
+                Modifier.padding(start = 13.dp, end = 13.dp, top = if (look.cute) 16.dp else 12.dp, bottom = 11.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (media != null) {
-                    media.cover?.let { Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))) { NoteImage(store.imageFile(it), maxHeight = 230) } }
+                    media.cover?.let { Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))) { NoteImage(store.imageFile(it), maxHeight = 230) } }
+                    KindBadge(note)
                     Text(media.title, style = PeelType.subheading.copy(color = Ink), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     listOfNotNull(media.by, media.year).joinToString(" · ").takeIf { it.isNotBlank() }?.let {
                         Text(it, style = PeelType.small.copy(color = Ink.copy(alpha = 0.55f)), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (media.rating != null) StarRating(media.rating, color.popC, 15.dp)
-                    Text(media.statusLabel(), style = PeelType.small.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, color = color.popC))
                     return@Column
                 }
                 note.image?.let {
@@ -400,26 +511,18 @@ fun NoteCard(store: Store, note: Note, onClick: () -> Unit) {
                         ) { Icon(androidx.compose.material.icons.Icons.Rounded.PlayArrow, null, tint = Color(0xFF2B2228), modifier = Modifier.size(22.dp)) }
                     }
                 }
-                if (diary != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(local.peel.android.model.Diaries.heading(diary.date), style = PeelType.small.copy(fontWeight = FontWeight.Bold, color = color.popC), modifier = Modifier.weight(1f))
-                        diary.mood?.let { Text(it, fontSize = 20.sp) }
-                    }
-                }
+                KindBadge(note)
                 Row(verticalAlignment = Alignment.Top) {
                     note.icon?.let { Text("$it ", style = PeelType.subheading) }
+                    val firstLine = note.text.substringBefore('\n')
+                    val title = remember(firstLine, Ink) {
+                        Markup.styled(Markup.line(firstLine).content, Ink, bodyIsBold = true).text
+                    }
                     Text(
-                        Markup.styled(Markup.line(note.text.substringBefore('\n')).content, Ink, bodyIsBold = true).text.takeIf { it.isNotEmpty() }
-                            ?: androidx.compose.ui.text.AnnotatedString(note.title),
+                        title.takeIf { it.isNotEmpty() } ?: androidx.compose.ui.text.AnnotatedString(note.title),
                         style = PeelType.subheading.copy(color = Ink, fontWeight = if (look.serious) FontWeight.SemiBold else FontWeight.Bold),
                         maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
-                }
-                if (note.kind == "bucket") {
-                    val (done, total) = note.checkboxCount
-                    Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)).background(Ink.copy(alpha = 0.07f))) {
-                        Box(Modifier.fillMaxWidth(if (total == 0) 0f else done.toFloat() / total).height(6.dp).clip(RoundedCornerShape(50)).background(color.popC))
-                    }
                 }
                 NoteText(
                     note.text, color, maxPieces = 7, skipTitle = true, compact = true,
@@ -427,12 +530,13 @@ fun NoteCard(store: Store, note: Note, onClick: () -> Unit) {
                 ) { line -> store.toggleCheckbox(note.id, line) }
                 val (done, total) = note.checkboxCount
                 val footer = buildList {
-                    if (total > 0) add("$done/$total ✓")
+                    if (total > 0 && note.kind != "bucket") add("$done/$total ✓")
                     note.sourceHost?.let { add("🌐 $it") }
                 }
-                if (footer.isNotEmpty() || note.tags.isNotEmpty()) {
+                val tags = note.tags.filter { !it.startsWith("✅") && !it.contains(Recipes.TAG, true) }.take(3)
+                if (footer.isNotEmpty() || tags.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        note.tags.filter { !it.startsWith("✅") }.take(3).forEach { TagChip(store, it, small = true) }
+                        tags.forEach { TagChip(store, it, small = true) }
                         footer.forEach {
                             Text(it, style = PeelType.small.copy(fontSize = 11.sp, color = color.popC, fontWeight = FontWeight.SemiBold),
                                 modifier = Modifier.padding(top = 2.dp))
@@ -440,7 +544,7 @@ fun NoteCard(store: Store, note: Note, onClick: () -> Unit) {
                     }
                 }
                 Text(
-                    DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date.from(note.updatedAt)),
+                    remember(note.updatedAt) { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date.from(note.updatedAt)) },
                     style = PeelType.small.copy(fontSize = 10.5.sp, color = Ink.copy(alpha = 0.35f)),
                 )
             }
@@ -462,13 +566,39 @@ fun NoteCard(store: Store, note: Note, onClick: () -> Unit) {
     }
 }
 
+/**
+ * The one small label every special note wears, in the same place and the same style:
+ * "🍳 Recipe · serves 4", "📚 Reading", "🪣 3 of 7", "📔 Wednesday, 18 November 😊", "🎸 Key of G".
+ */
 @Composable
-private fun TagLikePill(label: String, on: Boolean, onClick: () -> Unit) {
-    Text(
-        label, style = PeelType.small.copy(fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = if (on) CreamSolid else Ink.copy(alpha = 0.7f)),
-        modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) Ink.copy(alpha = 0.8f) else CardColor)
-            .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 5.dp),
-    )
+fun KindBadge(note: Note) {
+    val color = note.color
+    val media = note.media
+    val diary = note.diary
+    val (label, trailing) = when {
+        media != null -> "${media.type.emoji} ${media.statusLabel()}" to null
+        diary != null -> "📔 ${local.peel.android.model.Diaries.heading(diary.date)}" to diary.mood
+        note.kind == "bucket" -> note.checkboxCount.let { (d, t) -> (if (t == 0) "🪣 Bucket list" else "🪣 $d of $t done") to null }
+        note.kind == "chords" -> ("🎸 " + (note.chords?.key?.let { "Key of $it" } ?: "Chords")) to null
+        Recipes.isRecipe(note) -> ("🍳 Recipe" + (Recipes.servings(note.text)?.first?.let { " · serves $it" } ?: "")) to null
+        else -> return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = PeelType.small.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = color.popC),
+                modifier = Modifier.weight(1f, fill = false).clip(RoundedCornerShape(50)).background(color.panelC).padding(horizontal = 9.dp, vertical = 3.dp),
+            )
+            trailing?.let { Spacer(Modifier.weight(1f)); Text(it, fontSize = 18.sp) }
+        }
+        if (note.kind == "bucket") {
+            val (done, total) = note.checkboxCount
+            Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)).background(color.panelC)) {
+                Box(Modifier.fillMaxWidth(if (total == 0) 0f else done.toFloat() / total).height(5.dp).clip(RoundedCornerShape(50)).background(color.popC))
+            }
+        }
+    }
 }
 
 /** "Peel 1.1 is ready" when there's an update waiting on GitHub. */

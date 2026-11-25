@@ -17,12 +17,12 @@ import java.util.Locale
  */
 
 /** One emoji chosen for the note. */
-val Note.icon: String? get() = (raw["icon"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+val Note.icon: String? get() = memo("icon") { (raw["icon"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() } }
 
 fun Note.withIcon(emoji: String?) = with("icon" to emoji?.let { JsonPrimitive(it) }, "updatedAt" to JsonPrimitive(Note.now()))
 
 /** "diary", "bucket", "chords" (or null for an ordinary note). */
-val Note.kind: String? get() = (raw["kind"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+val Note.kind: String? get() = memo("kind") { (raw["kind"] as? JsonPrimitive)?.takeIf { it.isString }?.content }
 
 private fun JsonObject.str(key: String) = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
 
@@ -56,7 +56,7 @@ data class Media(
     }
 
     fun statusLabel(s: Status = status) = when (s) {
-        Status.WANT -> if (type == Type.BOOK) "Want to read" else "Want to watch"
+        Status.WANT -> if (type == Type.BOOK) "Want to read" else "Watchlist"
         Status.DOING -> if (type == Type.BOOK) "Reading" else "Watching"
         Status.DONE -> if (type == Type.BOOK) "Read" else "Watched"
     }
@@ -98,7 +98,7 @@ data class Media(
     }
 }
 
-val Note.media: Media? get() = (raw["media"] as? JsonObject)?.let(Media::from)
+val Note.media: Media? get() = memo("media") { (raw["media"] as? JsonObject)?.let(Media::from) }
 
 fun Note.withMedia(m: Media) = with("media" to m.toJson(raw["media"] as? JsonObject), "updatedAt" to JsonPrimitive(Note.now()))
 
@@ -117,8 +117,10 @@ fun Media.moveTo(status: Media.Status): Media {
 data class Diary(val date: String, val mood: String?)
 
 val Note.diary: Diary?
-    get() = if (kind != "diary") null else (raw["diary"] as? JsonObject).let { o ->
-        Diary(o?.str("date") ?: LocalDate.now().toString(), o?.str("mood"))
+    get() = memo("diary") {
+        if (kind != "diary") null else (raw["diary"] as? JsonObject).let { o ->
+            Diary(o?.str("date") ?: LocalDate.now().toString(), o?.str("mood"))
+        }
     }
 
 fun Note.withDiary(d: Diary) = with(
@@ -184,13 +186,22 @@ object ChordSheets {
 }
 
 /** Which shelf of the library a note belongs on. */
-enum class Shelf(val label: String) {
-    ALL("All"), RECIPES("Recipes"), BOOKS("Books"), SCREEN("Movies & Shows"), BUCKET("Bucket list"),
-    DIARY("Diary"), CHORDS("Chords"), VIDEOS("Videos");
+enum class Shelf(val label: String, val emoji: String) {
+    ALL("Notes", "🗒"), RECIPES("Recipes", "🍳"), BOOKS("Books", "📚"), SCREEN("Movies & shows", "🎬"), BUCKET("Bucket lists", "🪣"),
+    DIARY("Diary", "📔"), CHORDS("Chords", "🎸"), VIDEOS("Videos", "▶️");
+
+    /** Want / Reading / Read (or Watchlist / Watching / Watched) apply to this shelf. */
+    val hasStatus: Boolean get() = this == BOOKS || this == SCREEN
+
+    fun statusLabel(s: Media.Status) = when (s) {
+        Media.Status.WANT -> if (this == BOOKS) "Want to read" else "Watchlist"
+        Media.Status.DOING -> if (this == BOOKS) "Reading" else "Watching"
+        Media.Status.DONE -> if (this == BOOKS) "Read" else "Watched"
+    }
 
     fun holds(note: Note): Boolean = when (this) {
         ALL -> true
-        RECIPES -> note.tags.any { it.contains("recipe", true) }
+        RECIPES -> Recipes.isRecipe(note)
         BOOKS -> note.media?.type == Media.Type.BOOK
         SCREEN -> note.media?.type.let { it == Media.Type.MOVIE || it == Media.Type.SHOW }
         BUCKET -> note.kind == "bucket"

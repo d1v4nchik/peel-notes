@@ -480,11 +480,11 @@ private fun TableEditor(state: EditorState, range: IntRange, color: NoteColor, i
 fun SmallPill(label: String, color: NoteColor, onClick: () -> Unit) {
     Text(
         label,
-        style = PeelType.small.copy(color = Ink.copy(alpha = 0.6f)),
+        style = PeelType.small.copy(fontWeight = FontWeight.SemiBold, color = Ink.copy(alpha = 0.75f)),
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(color.edge.copy(alpha = 0.6f))
+            .background(color.popC.copy(alpha = 0.16f))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 3.dp),
+            .padding(horizontal = 12.dp, vertical = 5.dp),
     )
 }

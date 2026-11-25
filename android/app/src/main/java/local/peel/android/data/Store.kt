@@ -52,6 +52,7 @@ data class SyncState(
  * All notes, the tag library and sync bookkeeping, kept in the app's private folder.
  * One instance per process, shared by the app, the widgets and the background sync.
  */
+@androidx.compose.runtime.Stable
 class Store private constructor(private val context: Context) {
     private val dir = context.filesDir
     private val notesFile = File(dir, "notes.json")

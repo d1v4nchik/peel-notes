@@ -54,9 +54,10 @@ object Recipes {
     ).sortedByDescending { it.length }
     private val amount = Regex("""^($NUMBER)(?:\s*[-–]\s*($NUMBER))?\s*(${units.joinToString("|") { Regex.escape(it) }})?(?![\p{L}])""", RegexOption.IGNORE_CASE)
 
-    fun isRecipe(note: Note): Boolean =
+    fun isRecipe(note: Note): Boolean = note.memo("isRecipe") {
         note.tags.any { it.contains(TAG, ignoreCase = true) } ||
             note.text.lines().drop(1).any { servesLine.matches(Markup.plain(it)) || isIngredientsHeading(it) }
+    }
 
     /** "Serves 4" → 4, and which line says it. */
     fun servings(text: String): Pair<Int, Int>? {

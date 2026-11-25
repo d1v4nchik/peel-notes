@@ -66,14 +66,7 @@ fun RecipePanel(store: Store, note: Note, editor: EditorState, state: RecipeStat
     val base = servings?.first ?: 0
     var picking by remember { mutableStateOf(false) }
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(color.stripC.copy(alpha = if (LocalLook.current.glass) 0.5f else 0.7f))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    NotePanel(color, "🍳 Recipe") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("🍽", fontSize = 18.sp)
             Gap(8.dp)
@@ -150,7 +143,7 @@ fun RecipePanel(store: Store, note: Note, editor: EditorState, state: RecipeStat
 @Composable
 private fun Stepper(label: String, color: NoteColor, onClick: () -> Unit) {
     Box(
-        Modifier.size(30.dp).clip(RoundedCornerShape(50)).background(CardColor).clickable(onClick = onClick),
+        Modifier.size(30.dp).clip(RoundedCornerShape(50)).background(color.popC.copy(alpha = 0.16f)).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Text(label, style = PeelType.heading.copy(fontSize = 18.sp, color = color.popC)) }
 }
@@ -159,10 +152,10 @@ private fun Stepper(label: String, color: NoteColor, onClick: () -> Unit) {
 private fun PanelButton(label: String, color: NoteColor, on: Boolean = false, onClick: () -> Unit) {
     Text(
         label,
-        style = PeelType.small.copy(fontWeight = FontWeight.Bold, color = if (on) Color.White else Ink),
+        style = PeelType.small.copy(fontWeight = FontWeight.Bold, color = if (on) (if (LocalLook.current.dark) Night.base else Color.White) else Ink.copy(alpha = 0.85f)),
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(if (on) color.popC else CardColor)
+            .background(if (on) color.popC else color.popC.copy(alpha = 0.16f))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
     )

@@ -246,7 +246,8 @@ enum Shelf: String, CaseIterable, Identifiable {
         case .bucket: return note.kind == "bucket" || note.text.contains("☐") || note.text.contains("☑")
         case .diary: return note.kind == "diary"
         case .chords: return note.kind == "chords"
-        case .videos: return note.hasPlayer
+        // Real videos only (photo posts are pictures).
+        case .videos: return note.playsVideo
         }
     }
 }

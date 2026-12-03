@@ -1911,7 +1911,7 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
             imageHeight.constant = max(40, panel.frame.height - Self.headerHeight - stripHeight.constant)
             return
         }
-        if let shown = store.note(id), shown.hasPlayer, imageView.image == nil || player != nil {
+        if let shown = store.note(id), shown.playsVideo, imageView.image == nil || player != nil {
             // Videos are wide; posts (Instagram, TikTok, Pinterest, X) are tall.
             let tall = shown.video == nil && shown.embed?.kind != "video"
             let chrome = Self.headerHeight + Self.footerHeight + barHeightConstraint.constant + stripHeight.constant
@@ -2467,10 +2467,12 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
         let menu = NSMenu()
         menu.autoenablesItems = false
         if note.hasPlayer {
-            menu.addItem(ActionItem(player == nil ? "Play Here" : "Stop") { [weak self] in
-                guard let self else { return }
-                if self.player == nil { self.playVideo() } else { self.stopVideo() }
-            })
+            if note.playsVideo {
+                menu.addItem(ActionItem(player == nil ? "Play Here" : "Stop") { [weak self] in
+                    guard let self else { return }
+                    if self.player == nil { self.playVideo() } else { self.stopVideo() }
+                })
+            }
             let link = note.video.map { "https://www.youtube.com/watch?v=\($0)" } ?? note.embed?.url
             if let link, let url = URL(string: link) {
                 menu.addItem(ActionItem("Open in \(note.video != nil ? "YouTube" : note.embed?.siteName ?? "Browser")") { NSWorkspace.shared.open(url) })
@@ -2748,6 +2750,8 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
             player?.removeFromSuperview(); player = nil
             return
         }
+        // Only real videos get a ▶ (photo posts just show their picture).
+        guard note.playsVideo else { playButton?.removeFromSuperview(); playButton = nil; return }
         guard playButton == nil, player == nil else { return }
         // A ▶ that answers the first click: notes are non-activating panels, so a plain button
         // swallowed the click that only focused the note, and nothing played.
@@ -2770,7 +2774,7 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
 
     /// Plays the video right inside the note.
     @objc func playVideo() {
-        guard let note = store.note(id), player == nil else { return }
+        guard let note = store.note(id), note.playsVideo, player == nil else { return }
         var missing = false
         guard let view = VideoPlayer.makeView(for: note, store: store, missingFile: &missing) else {
             if missing { app.toast.show("the video hasn't arrived from the phone yet") }

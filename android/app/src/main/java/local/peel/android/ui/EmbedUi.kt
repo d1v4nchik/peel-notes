@@ -69,9 +69,7 @@ fun EmbedCard(store: Store, note: Note, embed: Embed) {
     val shape = RoundedCornerShape(16.dp)
     val pictures = listOfNotNull(note.image) + embed.images
     // Instagram reels, YouTube, TikTok, X videos and video files play; photo posts are a carousel.
-    val isVideo = embed.kind == Embed.Kind.YOUTUBE || embed.kind == Embed.Kind.TIKTOK || embed.kind == Embed.Kind.VIDEO ||
-        (embed.kind == Embed.Kind.INSTAGRAM && (embed.url?.contains("/reel") == true || embed.images.isEmpty())) ||
-        (embed.kind == Embed.Kind.X && embed.images.isEmpty() && note.image == null)
+    val isVideo = embed.isVideoIn(note)
 
     Column(Modifier.padding(bottom = 12.dp)) {
         when {
@@ -85,7 +83,7 @@ fun EmbedCard(store: Store, note: Note, embed: Embed) {
             }
             pictures.isNotEmpty() -> Box(contentAlignment = Alignment.Center) {
                 Carousel(store, pictures)
-                if (isVideo && embed.playable) Box(
+                if (isVideo) Box(
                     Modifier.size(62.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.88f)).clickable { playing = true },
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Rounded.PlayArrow, "Play", tint = Color(0xFF2B2228), modifier = Modifier.size(36.dp)) }

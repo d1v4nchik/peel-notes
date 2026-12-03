@@ -505,7 +505,7 @@ fun NoteCard(store: Store, note: Note, onClick: () -> Unit) {
                 note.image?.let {
                     Box(contentAlignment = Alignment.Center) {
                         NoteImage(store.imageFile(it), maxHeight = 130)
-                        if (note.embed?.playable == true) Box(
+                        if (note.embed?.isVideoIn(note) == true) Box(
                             Modifier.padding(bottom = 10.dp).size(34.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.85f)),
                             contentAlignment = Alignment.Center,
                         ) { Icon(androidx.compose.material.icons.Icons.Rounded.PlayArrow, null, tint = Color(0xFF2B2228), modifier = Modifier.size(22.dp)) }

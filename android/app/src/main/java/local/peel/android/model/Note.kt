@@ -78,7 +78,7 @@ class Note(val raw: JsonObject) {
 
     val autoTags: List<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         buildList {
-            if (Embed.of(this@Note) != null) add(AutoTag.VIDEO) else {
+            if (Embed.of(this@Note)?.isVideoIn(this@Note) == true) add(AutoTag.VIDEO) else {
                 if (source != null) add(AutoTag.WEB)
                 if (image != null) add(if (isScreenshot) AutoTag.SCREENSHOT else AutoTag.PICTURE)
             }

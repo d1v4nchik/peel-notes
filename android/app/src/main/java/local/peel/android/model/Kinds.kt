@@ -207,7 +207,7 @@ enum class Shelf(val label: String, val emoji: String) {
         BUCKET -> note.kind == "bucket"
         DIARY -> note.kind == "diary"
         CHORDS -> note.kind == "chords"
-        VIDEOS -> note.embed?.playable == true
+        VIDEOS -> note.embed?.isVideoIn(note) == true
     }
 }
 

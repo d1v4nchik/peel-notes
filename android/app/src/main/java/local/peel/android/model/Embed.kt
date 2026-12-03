@@ -32,6 +32,18 @@ data class Embed(
     /** Videos that play (Pinterest pins and Substack posts are read, not played). */
     val playable: Boolean get() = kind in setOf(Kind.YOUTUBE, Kind.INSTAGRAM, Kind.TIKTOK, Kind.VIDEO, Kind.X)
 
+    /**
+     * Whether this note's post is really a video (so it gets ▶). Photo posts on Instagram or X,
+     * carousels and Pinterest pins are pictures, not videos.
+     */
+    fun isVideoIn(note: Note): Boolean = when (kind) {
+        Kind.YOUTUBE, Kind.TIKTOK -> true
+        Kind.VIDEO -> file != null
+        Kind.INSTAGRAM -> url?.let { it.contains("/reel") || it.contains("/tv/") } == true
+        Kind.X -> false
+        else -> false
+    }
+
     /** True for YouTube Shorts, reels and TikToks: tall videos. */
     val tall: Boolean get() = kind == Kind.TIKTOK || kind == Kind.INSTAGRAM || kind == Kind.X || url?.contains("/shorts/") == true
 

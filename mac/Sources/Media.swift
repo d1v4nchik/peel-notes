@@ -106,6 +106,12 @@ struct EmbedCard: View {
     @State private var playing = false
 
     private var tall: Bool { note.video == nil && note.embed?.kind != "video" && note.embed?.kind != "youtube" }
+    /// Photo posts show their picture at its own shape; videos get a 16:9 or 9:16 frame.
+    private var aspect: CGFloat {
+        if note.playsVideo || playing { return tall ? 9.0 / 16 : 16.0 / 9 }
+        guard let still = note.image, let size = store.pictureSize(still), size.height > 0 else { return 4.0 / 5 }
+        return size.width / size.height
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -117,7 +123,7 @@ struct EmbedCard: View {
                         if let still = note.image { AsyncPicture(store: store, name: still, contentMode: .fill) }
                         else { Color.black.opacity(0.85) }
                     }
-                    Button {
+                    if note.playsVideo { Button {
                         if note.embed?.kind == "video", let file = note.embed?.file,
                            !FileManager.default.fileExists(atPath: store.imageURL(file).path) { return }
                         playing = true
@@ -127,10 +133,10 @@ struct EmbedCard: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("Play here")
+                    .help("Play here") }
                 }
             }
-            .aspectRatio(tall ? 9.0 / 16 : 16.0 / 9, contentMode: .fit)
+            .aspectRatio(aspect, contentMode: .fit)
             .frame(maxWidth: tall ? 300 : .infinity)
             .frame(maxWidth: .infinity)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))

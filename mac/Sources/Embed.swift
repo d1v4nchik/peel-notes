@@ -101,6 +101,21 @@ extension Note {
         return files
     }
 
+    /// A real video (YouTube, TikTok, an Instagram reel, a video from the phone) — gets a ▶.
+    /// Photo posts (Instagram photos and carousels, Pinterest pins, X posts) just show their picture.
+    var playsVideo: Bool {
+        if video != nil { return true }
+        guard let embed else { return false }
+        switch embed.kind {
+        case "youtube", "tiktok": return true
+        case "video": return embed.file != nil
+        case "instagram":
+            let parts = URL(string: embed.url ?? "")?.pathComponents ?? []
+            return parts.contains { ["reel", "reels", "tv"].contains($0) }
+        default: return false
+        }
+    }
+
     /// Something that plays at the top of the note: a YouTube id, or a post/video embed.
     var hasPlayer: Bool { video != nil || embed?.playerURL != nil || embed?.kind == "video" }
 }

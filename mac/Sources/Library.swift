@@ -436,11 +436,28 @@ struct LibraryDetail: View {
                     MediaHero(note: note, media: media, store: store)
                     KindPanel(label: Media.shortLabel(media.status, for: media.type), palette: palette) { mediaDetails(media) }
                 }
-                if note.hasPlayer { EmbedCard(note: note, store: store).id(note.id) }
+                if note.playsVideo { EmbedCard(note: note, store: store).id(note.id) }
                 if let diary = note.diary { KindPanel(label: "📔 Diary", palette: palette) { diaryHeader(diary) } }
-                if note.media == nil, !note.hasPlayer, let image = note.image {
-                    AsyncPicture(store: store, name: image, contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                if note.media == nil, !note.playsVideo {
+                    // A picture, or a photo post: its picture (and the rest of a carousel), no player.
+                    let pictures = (note.image.map { [$0] } ?? []) + (note.embed?.images ?? []).filter { $0 != note.image }
+                    if pictures.count == 1 {
+                        AsyncPicture(store: store, name: pictures[0], contentMode: .fit)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    } else if pictures.count > 1 {
+                        ScrollView(.horizontal, showsIndicators: true) {
+                            HStack(spacing: 8) {
+                                ForEach(pictures, id: \.self) { file in
+                                    AsyncPicture(store: store, name: file, contentMode: .fit).frame(height: 260)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+                            }
+                        }
+                    }
+                    if note.hasPlayer, let link = VideoPlayer.link(for: note) {
+                        HStack { Spacer(); Link("Open in \(VideoPlayer.siteName(for: note)) ↗", destination: link) }
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    }
                 }
                 if let chords = note.chords {
                     KindPanel(label: "🎸 Chords", palette: palette) {

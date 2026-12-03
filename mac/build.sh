@@ -113,6 +113,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
+# Folders like ~/Documents tag files with Finder info, which codesign refuses.
+xattr -cr "$APP"
 # A fixed identity, so macOS remembers permissions (like Accessibility) across rebuilds.
 codesign --force --sign - --entitlements build/share.entitlements -r='designated => identifier "local.peel.stickies.share"' "$EXT" >/dev/null 2>&1
 codesign --force --sign - -r='designated => identifier "local.peel.stickies"' "$APP" >/dev/null 2>&1

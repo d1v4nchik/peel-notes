@@ -3,6 +3,7 @@ import QuartzCore
 import UniformTypeIdentifiers
 import WebKit
 import AVKit
+import SwiftUI
 
 // MARK: - Small shared pieces
 
@@ -1867,6 +1868,30 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
         }
     }
 
+    // MARK: Books and films
+
+    private var hero: NSHostingView<MediaHero>?
+
+    /// Book and film notes: the cover and details at the top of the note (same as the library).
+    private func updateHero(_ note: Note) {
+        guard let media = note.media else {
+            if hero != nil { hero?.removeFromSuperview(); hero = nil; updateImageHeight() }
+            return
+        }
+        let view = MediaHero(note: note, media: media, store: store, compact: true)
+        if let hero {
+            hero.rootView = view
+        } else {
+            let host = NSHostingView(rootView: view)
+            host.frame = imageView.bounds
+            host.autoresizingMask = [.width, .height]
+            imageView.addSubview(host)
+            hero = host
+            imageView.isHidden = false
+            updateImageHeight()
+        }
+    }
+
     /// Picture and video notes can be made small (the picture scales down); others keep room to write.
     private var normalMinSize: NSSize {
         guard let note = store.note(id), note.image != nil || note.hasPlayer else { return NSSize(width: 250, height: 170) }
@@ -1876,6 +1901,12 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
     /// The picture takes the note's width, but always leaves room to write underneath.
     private func updateImageHeight() {
         if isCollapsed { imageHeight.constant = 0; return }
+        if hero != nil {
+            let chrome = Self.headerHeight + Self.footerHeight + barHeightConstraint.constant + stripHeight.constant
+            imageHeight.constant = max(80, min(196, panel.frame.height - chrome - 40))
+            imageView.isHidden = false
+            return
+        }
         if isCaptionHidden {
             imageHeight.constant = max(40, panel.frame.height - Self.headerHeight - stripHeight.constant)
             return
@@ -2035,10 +2066,11 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
                        : (note.color == .paper || palette.theme == .glass ? .white : note.color.paper))
 
         if !isCollapsed && !isCaptionHidden { panel.minSize = normalMinSize }
+        updateHero(note)
         if note.image != shownImage {
             shownImage = note.image
             imageView.image = note.image.flatMap { store.image($0) }
-            imageView.isHidden = imageView.image == nil
+            imageView.isHidden = imageView.image == nil && hero == nil
             animateLayout { updateImageHeight() }
         }
         textView.placeholderText = note.image == nil && !note.hasPlayer ? "write something cute…" : "add a caption…"
@@ -2086,6 +2118,7 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
     // MARK: Actions
 
     @objc func closeNote() {
+        if player != nil { stopVideo() }
         guard let note = store.note(id) else { return }
         if note.saved {
             app.putAway(id)
@@ -2276,6 +2309,7 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
 
     /// Folds the note up to its top strip (it keeps its place on screen), or unfolds it again.
     func setCollapsed(_ collapse: Bool, animated: Bool) {
+        if collapse, player != nil { stopVideo() }
         let already = store.note(id)?.collapsed == true
         guard collapse != isCollapsed || (collapse && !already) else { return }
         var frame = panel.frame
@@ -2715,7 +2749,9 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
             return
         }
         guard playButton == nil, player == nil else { return }
-        let button = NSButton(title: "", target: self, action: #selector(playVideo))
+        // A ▶ that answers the first click: notes are non-activating panels, so a plain button
+        // swallowed the click that only focused the note, and nothing played.
+        let button = PlayButton(title: "", target: self, action: #selector(playVideo))
         button.isBordered = false
         button.image = symbol("play.circle.fill", size: 44, weight: .regular, color: .white)
         button.wantsLayer = true
@@ -2735,53 +2771,26 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
     /// Plays the video right inside the note.
     @objc func playVideo() {
         guard let note = store.note(id), player == nil else { return }
-        if let embed = note.embed, embed.kind == "video", let file = embed.file {
-            // A video file from the phone: play it with the Mac's own player.
-            let url = store.imagesDirectory.appendingPathComponent(file)
-            guard FileManager.default.fileExists(atPath: url.path) else { app.toast.show("the video hasn't arrived from the phone yet"); return }
-            let view = AVPlayerView(frame: imageView.bounds)
-            view.autoresizingMask = [.width, .height]
-            view.player = AVPlayer(url: url)
-            view.controlsStyle = .floating
-            imageView.addSubview(view)
-            view.player?.play()
-            playButton?.isHidden = true
-            player = view
+        var missing = false
+        guard let view = VideoPlayer.makeView(for: note, store: store, missingFile: &missing) else {
+            if missing { app.toast.show("the video hasn't arrived from the phone yet") }
+            else if let link = VideoPlayer.link(for: note) { NSWorkspace.shared.open(link) }
             return
         }
-        let configuration = WKWebViewConfiguration()
-        configuration.mediaTypesRequiringUserActionForPlayback = []
-        let web = WKWebView(frame: imageView.bounds, configuration: configuration)
-        web.autoresizingMask = [.width, .height]
-        web.setValue(false, forKey: "drawsBackground")
-        if let video = note.video ?? note.embed.flatMap({ $0.kind == "youtube" ? YouTube.videoID(from: $0.url ?? "") : nil }) {
-            let html = """
-            <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-            <style>html,body{margin:0;height:100%;background:#000}iframe{border:0;width:100%;height:100%}</style></head>
-            <body><iframe src="https://www.youtube-nocookie.com/embed/\(video)?autoplay=1&playsinline=1&rel=0&modestbranding=1"
-            allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen
-            referrerpolicy="strict-origin-when-cross-origin"></iframe></body></html>
-            """
-            // YouTube wants to know which site the player is on; Peel introduces itself.
-            web.loadHTMLString(html, baseURL: URL(string: "https://peel.local/"))
-        } else if let url = note.embed?.playerURL {
-            // Instagram (carousels swipe inside it), TikTok, Pinterest and X all have their own little players.
-            web.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
-            web.load(URLRequest(url: url))
-        } else {
-            return
-        }
-        imageView.addSubview(web)
+        // The player takes the picture's place, at the same rounded size.
+        view.frame = imageView.bounds
+        view.autoresizingMask = [.width, .height]
+        imageView.addSubview(view)
         playButton?.isHidden = true
-        player = web
+        player = view
         updateImageHeight()
     }
 
     func stopVideo() {
-        (player as? AVPlayerView)?.player?.pause()
-        player?.removeFromSuperview()
+        VideoPlayer.tearDown(player)
         player = nil
         playButton?.isHidden = false
+        updateImageHeight()
     }
 
     /// A picture that finished downloading after a paste takes the place of its placeholder.

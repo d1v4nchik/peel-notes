@@ -84,6 +84,23 @@ struct LibraryView: View {
         }
     }
 
+    /// Books and films as a gallery of covers.
+    private func coverGrid(_ notes: [Note]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 138, maximum: 180), spacing: 20, alignment: .top)], alignment: .leading, spacing: 24) {
+            ForEach(notes) { note in
+                if let media = note.media {
+                    CoverTile(note: note, media: media, store: store, selected: model.selected == note.id)
+                        .onTapGesture(count: 2) { actions.open(note.id) }
+                        .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { model.selected = note.id } }
+                        .contextMenu {
+                            Button("Open as a Sticky") { actions.open(note.id) }
+                            Button("Delete", role: .destructive) { actions.delete(note.id) }
+                        }
+                }
+            }
+        }
+    }
+
     /// Books / films grouped Reading → Want → Read (only the ones switched on).
     @ViewBuilder private func sections(_ notes: [Note], width: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -95,7 +112,7 @@ struct LibraryView: View {
                             Text(Media.shortLabel(status, for: mediaType)).font(.system(size: 14, weight: .bold, design: .rounded))
                             Text("\(group.count)").font(.system(size: 12, weight: .semibold, design: .rounded)).foregroundStyle(.secondary)
                         }
-                        grid(group, width: width)
+                        coverGrid(group)
                     }
                 }
             }
@@ -416,11 +433,14 @@ struct LibraryDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if let media = note.media {
-                    KindPanel(label: "\(media.type.emoji) \(media.type.label) · \(Media.shortLabel(media.status, for: media.type))", palette: palette) { mediaHeader(media) }
+                    MediaHero(note: note, media: media, store: store)
+                    KindPanel(label: Media.shortLabel(media.status, for: media.type), palette: palette) { mediaDetails(media) }
                 }
+                if note.hasPlayer { EmbedCard(note: note, store: store).id(note.id) }
                 if let diary = note.diary { KindPanel(label: "📔 Diary", palette: palette) { diaryHeader(diary) } }
-                if note.media == nil, let image = note.image.flatMap({ store.cachedImage($0) }) {
-                    Image(nsImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                if note.media == nil, !note.hasPlayer, let image = note.image {
+                    AsyncPicture(store: store, name: image, contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 if let chords = note.chords {
                     KindPanel(label: "🎸 Chords", palette: palette) {
@@ -480,40 +500,18 @@ struct LibraryDetail: View {
             .replacingOccurrences(of: #"\*\*|__|~~|==|`"#, with: "", options: .regularExpression)
     }
 
-    private func mediaHeader(_ media: Media) -> some View {
+    /// Under the hero: status, dates, the blurb and the link.
+    private func mediaDetails(_ media: Media) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 12) {
-                if let cover = media.cover.flatMap({ store.cachedImage($0) }) {
-                    Image(nsImage: cover).resizable().scaledToFill().frame(width: 96, height: 140)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous)).shadow(radius: 3, y: 2)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(media.title).font(.system(size: 17, weight: .bold, design: .rounded))
-                    if let line = [media.by, media.year].compactMap({ $0 }).joined(separator: " · ").nonEmpty {
-                        Text(line).font(.system(size: 12, design: .rounded)).opacity(0.7)
-                    }
-                    let extra = [media.pages.map { "\($0) pages" }, media.runtime.map { "\($0) min" }].compactMap { $0 } + media.genres.prefix(2)
-                    if !extra.isEmpty { Text(extra.joined(separator: " · ")).font(.system(size: 11, design: .rounded)).opacity(0.7) }
-                    Stars(rating: media.rating ?? 0, size: 15, color: .orange) { value in
-                        store.update(note.id, touch: true) { n in var m = n.media; m?.rating = value > 0 ? value : nil; n.media = m }
-                    }
-                    .padding(.top, 4)
-                }
-            }
-            Picker("", selection: Binding(get: { media.status }, set: { status in
-                store.update(note.id, touch: true) { $0.media = media.moved(to: status) }
-            })) {
-                ForEach(Media.Status.allCases, id: \.self) { Text(Media.shortLabel($0, for: media.type)).tag($0) }
-            }
-            .pickerStyle(.segmented).labelsHidden()
+            StatusPicker(note: note, media: media, store: store)
             if let dates = [media.startedAt.map { "Started " + $0 }, media.finishedAt.map { "Finished " + $0 }].compactMap({ $0 }).joined(separator: " · ").nonEmpty {
-                Text(dates).font(.system(size: 11, design: .rounded)).foregroundStyle(.secondary)
+                Text(dates).font(.system(size: 11, design: .rounded)).opacity(0.65)
             }
             if let summary = media.summary {
-                Text(summary).font(.system(size: 12, design: .rounded)).foregroundStyle(.secondary).lineLimit(8)
+                Text(summary).font(.system(size: 12, design: .rounded)).opacity(0.8).lineLimit(8)
             }
             if let link = media.link, let url = URL(string: link) {
-                Link("Open on \(media.siteLabel ?? "the web")", destination: url).font(.system(size: 12, weight: .semibold, design: .rounded))
+                Link("Open on \(media.siteLabel ?? "the web") ↗", destination: url).font(.system(size: 12, weight: .semibold, design: .rounded))
             }
         }
     }

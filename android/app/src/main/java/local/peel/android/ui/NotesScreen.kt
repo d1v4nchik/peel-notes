@@ -515,8 +515,9 @@ fun NoteCard(store: Store, note: Note, onClick: () -> Unit) {
                 Row(verticalAlignment = Alignment.Top) {
                     note.icon?.let { Text("$it ", style = PeelType.subheading) }
                     val firstLine = note.text.substringBefore('\n')
-                    val title = remember(firstLine, Ink) {
-                        Markup.styled(Markup.line(firstLine).content, Ink, bodyIsBold = true).text
+                    val ink = Ink
+                    val title = remember(firstLine, ink) {
+                        Markup.styled(Markup.line(firstLine).content, ink, bodyIsBold = true).text
                     }
                     Text(
                         title.takeIf { it.isNotEmpty() } ?: androidx.compose.ui.text.AnnotatedString(note.title),

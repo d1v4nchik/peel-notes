@@ -205,6 +205,7 @@ struct LibraryView: View {
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
+        .onAppear { CoverRepair.run(store) }
         .sheet(item: Binding(get: { model.searching.map(SearchKind.init) }, set: { model.searching = $0?.kind })) { item in
             MediaSearchSheet(kind: item.kind, store: store) { id in
                 model.searching = nil

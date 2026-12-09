@@ -406,7 +406,7 @@ enum SpecialLinks {
         return handles(text) && !text.contains(" ") ? text : nil
     }
 
-    private static func fetch(_ url: URL, agent: String) async -> String? {
+    static func fetch(_ url: URL, agent: String) async -> String? {
         var request = URLRequest(url: url, timeoutInterval: 12)
         request.setValue(agent, forHTTPHeaderField: "User-Agent")
         guard let data = try? await URLSession.shared.data(for: request).0 else { return nil }
@@ -513,4 +513,57 @@ enum SpecialLinks {
 
 extension String {
     var nonEmpty: String? { isEmpty ? nil : self }
+}
+
+
+// MARK: - Covers that went missing
+
+/// Book and film notes whose cover is missing (never downloaded, deleted by an old clean-up, or unreadable)
+/// get one fetched in the background: the page's own preview picture first (IMDb, Goodreads, Letterboxd…),
+/// then Open Library (books) or Apple's catalogue (films and shows). Each note is tried once per launch.
+enum CoverRepair {
+    @MainActor private static var tried = Set<UUID>()
+
+    @MainActor static func run(_ store: Store) {
+        for note in store.notes {
+            guard let media = note.media, !tried.contains(note.id),
+                  media.cover.flatMap({ store.pictureSize($0) }) == nil else { continue }
+            tried.insert(note.id)
+            let id = note.id
+            Task.detached(priority: .utility) {
+                guard let jpeg = await cover(for: media) else { return }
+                await MainActor.run {
+                    guard let name = store.saveImage(jpeg) else { return }
+                    store.update(id, touch: true) { n in var m = n.media; m?.cover = name; n.media = m }
+                    store.pictureArrived(name)
+                }
+            }
+        }
+    }
+
+    private static func download(_ url: URL) async -> Data? {
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue("Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15", forHTTPHeaderField: "User-Agent")
+        guard let data = try? await URLSession.shared.data(for: request).0 else { return nil }
+        return pictureData(downloaded: data)
+    }
+
+    static func cover(for media: Media) async -> Data? {
+        // 1. The page it came from.
+        if let link = media.link, let url = URL(string: link), !link.contains("itunes.apple.com") {
+            var html = await SpecialLinks.fetch(url, agent: "facebookexternalhit/1.1")
+            if html.flatMap({ SpecialLinks.meta($0, "og:image") }) == nil {
+                html = await SpecialLinks.fetch(url, agent: "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15")
+            }
+            if let html, let image = SpecialLinks.meta(html, "og:image"), let imageURL = URL(string: image, relativeTo: url),
+               let data = await download(imageURL) { return data }
+        }
+        // 2. The catalogues: same title (and year, if we know it).
+        let hits = await MediaSearch.search(media.type, media.title).filter { $0.coverURL != nil }
+        func same(_ a: String) -> String { a.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let best = hits.first { same($0.title) == same(media.title) && (media.year == nil || $0.year == media.year) }
+            ?? hits.first { same($0.title) == same(media.title) }
+        if let url = best?.coverURL, let data = await download(url) { return data }
+        return nil
+    }
 }

@@ -163,6 +163,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         _ = phoneSync   // starts listening if phone sync is switched on
 
         store.sweepOrphanImages()
+        // Book and film covers that went missing are fetched again in the background.
+        CoverRepair.run(store)
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = statusIcon()

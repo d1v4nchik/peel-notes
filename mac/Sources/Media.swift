@@ -167,27 +167,70 @@ extension Store {
     }
 }
 
-struct AsyncPicture: View {
+struct AsyncPicture<Placeholder: View>: View {
     let store: Store
     let name: String
     var contentMode: ContentMode = .fill
+    /// Shown while loading and whenever the file is missing or can't be read.
+    let placeholder: Placeholder
     @State private var image: NSImage?
+
+    init(store: Store, name: String, contentMode: ContentMode = .fill, @ViewBuilder placeholder: () -> Placeholder) {
+        self.store = store; self.name = name; self.contentMode = contentMode; self.placeholder = placeholder()
+    }
 
     var body: some View {
         ZStack {
             if let image { Image(nsImage: image).resizable().aspectRatio(contentMode: contentMode).transition(.opacity) }
-            else { Color.primary.opacity(0.05) }
+            else { placeholder }
         }
-        .task(id: name) {
-            let loaded = await store.loadImage(name)
-            withAnimation(.easeOut(duration: 0.2)) { image = loaded }
+        .task(id: name) { await load() }
+        // A picture that arrives later (fetched cover, phone sync) shows up without reopening anything.
+        .onReceive(NotificationCenter.default.publisher(for: Store.pictureReady)) { note in
+            guard (note.object as? String) == name, image == nil else { return }
+            Task { await load() }
         }
+    }
+
+    private func load() async {
+        let loaded = await store.loadImage(name)
+        withAnimation(.easeOut(duration: 0.2)) { image = loaded }
+    }
+}
+
+extension AsyncPicture where Placeholder == Color {
+    init(store: Store, name: String, contentMode: ContentMode = .fill) {
+        self.init(store: store, name: name, contentMode: contentMode) { Color.primary.opacity(0.05) }
     }
 }
 
 // MARK: - Book and film covers
 
-/// A cover at 2:3, or (with no cover) a soft gradient in the note's colour with the title set nicely.
+/// With no usable cover: a soft gradient in the note's colour, the type's emoji and the title set nicely.
+struct CoverPlaceholder: View {
+    let note: Note
+    let media: Media
+
+    var body: some View {
+        let palette = Palette(color: note.color)
+        ZStack {
+            LinearGradient(colors: palette.isDark
+                           ? [Color(nsColor: note.color.night.blended(withFraction: 0.25, of: note.color.edge) ?? note.color.night), Color(nsColor: note.color.night)]
+                           : [Color(nsColor: note.color.paper), Color(nsColor: note.color.edge)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            VStack(spacing: 6) {
+                Text(media.type.emoji).font(.system(size: 22))
+                Text(media.title).font(.system(size: 15, weight: .bold, design: .serif))
+                    .multilineTextAlignment(.center).lineLimit(4).minimumScaleFactor(0.7)
+                if let by = media.by { Text(by).font(.system(size: 10.5, weight: .medium, design: .rounded)).opacity(0.7).lineLimit(1) }
+            }
+            .foregroundStyle(Color(nsColor: palette.ink))
+            .padding(12)
+        }
+    }
+}
+
+/// A cover at 2:3 — or, with no cover (or one that can't be read), the designed placeholder; never a blank box.
 struct CoverArt: View {
     let note: Note
     let media: Media
@@ -195,23 +238,11 @@ struct CoverArt: View {
     var cornerRadius: CGFloat = 12
 
     var body: some View {
-        let palette = Palette(color: note.color)
         ZStack {
             if let cover = media.cover {
-                AsyncPicture(store: store, name: cover, contentMode: .fill)
+                AsyncPicture(store: store, name: cover, contentMode: .fill) { CoverPlaceholder(note: note, media: media) }
             } else {
-                LinearGradient(colors: palette.isDark
-                               ? [Color(nsColor: note.color.night.blended(withFraction: 0.25, of: note.color.edge) ?? note.color.night), Color(nsColor: note.color.night)]
-                               : [Color(nsColor: note.color.paper), Color(nsColor: note.color.edge)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                VStack(spacing: 6) {
-                    Text(media.type.emoji).font(.system(size: 22))
-                    Text(media.title).font(.system(size: 15, weight: .bold, design: .serif))
-                        .multilineTextAlignment(.center).lineLimit(4).minimumScaleFactor(0.7)
-                    if let by = media.by { Text(by).font(.system(size: 10.5, weight: .medium, design: .rounded)).opacity(0.7).lineLimit(1) }
-                }
-                .foregroundStyle(Color(nsColor: palette.ink))
-                .padding(12)
+                CoverPlaceholder(note: note, media: media)
             }
         }
         .aspectRatio(2.0 / 3, contentMode: .fit)

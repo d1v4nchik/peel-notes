@@ -116,6 +116,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         super.init()
     }
 
+    /// Closing or tossing the last note (or the library) never quits Peel; only Quit Peel does.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
     /// peel://share — something picked from the Share menu (the extension leaves it on Peel's own pasteboard).
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where url.scheme == "peel" && url.host == "library" {
@@ -134,6 +137,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // A stickies app often has no window showing: macOS must never close it for being "idle".
+        ProcessInfo.processInfo.automaticTerminationSupportEnabled = false
+        ProcessInfo.processInfo.disableAutomaticTermination("Peel keeps your notes on screen")
+        ProcessInfo.processInfo.disableSuddenTermination()
         windows = NoteWindows(app: self)
         clipper = Clipper(app: self)
         corner = CornerController(app: self)

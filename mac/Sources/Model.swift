@@ -709,6 +709,8 @@ final class Store: ObservableObject {
     }()
     private var sizes: [String: NSSize] = [:]
     private var loading = Set<String>()
+    /// Files that couldn't be decoded (not retried on every redraw until they change).
+    private var unreadable = Set<String>()
     private static let decodeQueue = DispatchQueue(label: "peel.pictures", qos: .userInitiated, attributes: .concurrent)
 
     /// The same, kept in memory (pictures between the lines are drawn often).
@@ -718,7 +720,7 @@ final class Store: ObservableObject {
     /// `pictureReady` is posted, so typing and scrolling never wait for a big photo.
     func readyImage(_ name: String) -> NSImage? {
         if let cached = pictureCache.object(forKey: name as NSString) { return cached }
-        guard !loading.contains(name) else { return nil }
+        guard !loading.contains(name), !unreadable.contains(name) else { return nil }
         loading.insert(name)
         let url = imageURL(name)
         Store.decodeQueue.async { [weak self] in
@@ -726,7 +728,7 @@ final class Store: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.loading.remove(name)
-                guard let loaded else { return }
+                guard let loaded else { self.unreadable.insert(name); return }
                 self.pictureCache.setObject(loaded.image, forKey: name as NSString, cost: loaded.cost)
                 NotificationCenter.default.post(name: Store.pictureReady, object: name)
             }
@@ -745,6 +747,7 @@ final class Store: ObservableObject {
     /// A picture arrived (from the phone, or a download): notes showing it lay themselves out again.
     func pictureArrived(_ name: String) {
         sizes[name] = nil
+        unreadable.remove(name)
         pictureCache.removeObject(forKey: name as NSString)
         thumbnailCache.removeObject(forKey: name as NSString)
         NotificationCenter.default.post(name: Store.pictureReady, object: name)
@@ -897,7 +900,7 @@ func pictureData(from image: NSImage, keepPNG: Bool = false) -> Data? {
         let factor = CGFloat(limit) / CGFloat(max(cg.width, cg.height))
         let w = max(1, Int((CGFloat(cg.width) * factor).rounded())), h = max(1, Int((CGFloat(cg.height) * factor).rounded()))
         guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         context.interpolationQuality = .high
         context.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
@@ -920,14 +923,17 @@ func pictureData(from image: NSImage, keepPNG: Bool = false) -> Data? {
 
 /// Whether any pixel is see-through (checked on a small copy, so it's quick).
 private func imageHasTransparency(_ image: CGImage) -> Bool {
+    // The context lets the system own its pixel memory (handing it `&array` let it write into memory that
+    // was no longer valid once the call returned — a random-crash bug).
     let side = 64
-    var pixels = [UInt8](repeating: 255, count: side * side * 4)
-    guard let context = CGContext(data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
-                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return true }
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return true }
     context.clear(CGRect(x: 0, y: 0, width: side, height: side))
     context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
-    return stride(from: 3, to: pixels.count, by: 4).contains { pixels[$0] < 250 }
+    guard let raw = context.data else { return true }
+    let pixels = raw.bindMemory(to: UInt8.self, capacity: side * side * 4)
+    return stride(from: 3, to: side * side * 4, by: 4).contains { pixels[$0] < 250 }
 }
 
 /// Decodes downloaded bytes and stores them the same way (for covers, previews and web pictures; works off the main thread).

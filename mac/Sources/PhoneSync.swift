@@ -527,6 +527,45 @@ final class PhoneSync: ObservableObject {
         reply(200, Self.json([String: Any]()), json)
     }
 
+    // MARK: Picture and video files (off the main thread)
+
+    private static let fileQueue = DispatchQueue(label: "peel.sync.files", qos: .userInitiated)
+
+    /// /v1/image/get and /v1/image/put: unseal, read or write the file, seal the answer. Touches nothing but the images folder.
+    private static func fileRequest(path: String, sealed: Data, key: SymmetricKey, incoming: Data, outgoing: Data,
+                                    directory: URL) -> (status: Int, body: Data, type: String, arrived: String?) {
+        let json = "application/json"
+        guard let box = try? AES.GCM.SealedBox(combined: sealed),
+              let plain = try? AES.GCM.open(box, using: key, authenticating: incoming) else {
+            return (401, error("bad-seal"), json, nil)
+        }
+        let body = (try? JSONSerialization.jsonObject(with: plain.isEmpty ? Data("{}".utf8) : plain)) as? [String: Any] ?? [:]
+        func answer(_ value: Any) -> (Int, Data, String, String?) {
+            guard let sealedAnswer = try? AES.GCM.seal(Wire.data(value), using: key, authenticating: outgoing),
+                  let combined = sealedAnswer.combined else { return (400, error("bad-request"), json, nil) }
+            return (200, combined, "application/x-peel-sealed", nil)
+        }
+        let name = body["name"] as? String ?? ""
+        let lower = name.lowercased()
+        let allowed = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".mov", ".m4v", ".webm"]
+        guard !name.isEmpty, !name.contains("/"), !name.contains(".."), allowed.contains(where: { lower.hasSuffix($0) }) else {
+            return (400, error("bad-request"), json, nil)
+        }
+        let file = directory.appendingPathComponent(name)
+        if path == "/v1/image/get" {
+            guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return (404, error("missing"), json, nil) }
+            return answer(["name": name, "data": data.base64EncodedString()])
+        }
+        var arrived: String?
+        if !FileManager.default.fileExists(atPath: file.path), let text = body["data"] as? String, let data = Data(base64Encoded: text) {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            if (try? data.write(to: file, options: .atomic)) != nil { arrived = name }
+        }
+        var result = answer([String: Any]())
+        result.3 = arrived
+        return result
+    }
+
     // MARK: Sealed requests
 
     private func sealed(_ request: HTTPRequest, reply: @escaping Reply) {
@@ -545,6 +584,22 @@ final class PhoneSync: ObservableObject {
         let key = SymmetricKey(data: keyData)
         let nonce = request.body.prefix(12)
         seenNonces = seenNonces.filter { Date().timeIntervalSince($0.value) < 600 }
+        // Pictures and videos can be tens of megabytes: unsealing, decoding and writing them on the main
+        // thread froze Peel (sometimes long enough that it looked like it quit). They're handled in the background.
+        if request.path == "/v1/image/get" || request.path == "/v1/image/put" {
+            guard seenNonces[nonce] == nil else { reply(401, Self.error("bad-seal"), json); return }
+            seenNonces[nonce] = Date()
+            let path = request.path, body = request.body, directory = store.imagesDirectory
+            let incoming = Data("peel1|\(path)|\(phoneId)|\(stamp)".utf8), outgoing = Data("peel1-resp|\(path)|\(stamp)".utf8)
+            PhoneSync.fileQueue.async { [weak self] in
+                let result = PhoneSync.fileRequest(path: path, sealed: body, key: key, incoming: incoming, outgoing: outgoing, directory: directory)
+                DispatchQueue.main.async {
+                    reply(result.status, result.body, result.type)
+                    if let arrived = result.arrived { self?.store.pictureArrived(arrived) }
+                }
+            }
+            return
+        }
         guard seenNonces[nonce] == nil,
               let box = try? AES.GCM.SealedBox(combined: request.body),
               let plain = try? AES.GCM.open(box, using: key, authenticating: Data("peel1|\(request.path)|\(phoneId)|\(stamp)".utf8)) else {
@@ -600,26 +655,6 @@ final class PhoneSync: ObservableObject {
                 guard let self, self.waiters.contains(where: { $0.id == id }) else { return }
                 self.waiters.removeAll { $0.id == id }
                 answer(["seq": self.ledger.seq])
-            }
-        case "/v1/image/get", "/v1/image/put":
-            let name = body["name"] as? String ?? ""
-            let lower = name.lowercased()
-            let allowed = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".mov", ".m4v", ".webm"]
-            guard !name.contains("/"), !name.contains(".."), allowed.contains(where: { lower.hasSuffix($0) }) else {
-                reply(400, Self.error("bad-request"), json); return
-            }
-            let file = store.imageURL(name)
-            if request.path == "/v1/image/get" {
-                guard let data = try? Data(contentsOf: file) else { reply(404, Self.error("missing"), json); return }
-                answer(["name": name, "data": data.base64EncodedString()])
-            } else {
-                if !FileManager.default.fileExists(atPath: file.path), let text = body["data"] as? String, let data = Data(base64Encoded: text) {
-                    try? FileManager.default.createDirectory(at: store.imagesDirectory, withIntermediateDirectories: true)
-                    try? data.write(to: file, options: .atomic)
-                    // A note may already be showing a blank where this picture goes.
-                    DispatchQueue.main.async { [store] in store.pictureArrived(name) }
-                }
-                answer([String: Any]())
             }
         case "/v1/unpair":
             SyncKeys.delete(phone: phoneId.uppercased())

@@ -166,7 +166,6 @@ final class PhotoGridView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { true }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -183,8 +182,13 @@ final class PhotoGridView: NSView {
 
     func wantedHeight(width: CGFloat) -> CGFloat { PhotoGrid.height(for: aspects, width: width) }
 
+    /// Where each picture is drawn (the grid counts from the top, this view from the bottom).
+    private var places: [NSRect] {
+        PhotoGrid.frames(for: aspects, in: bounds.size).map { NSRect(x: $0.minX, y: bounds.height - $0.maxY, width: $0.width, height: $0.height) }
+    }
+
     func file(at point: NSPoint) -> String? {
-        zip(files, PhotoGrid.frames(for: aspects, in: bounds.size)).first { $1.contains(point) }?.0
+        zip(files, places).first { $1.contains(point) }?.0
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -192,7 +196,7 @@ final class PhotoGridView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        for (file, frame) in zip(files, PhotoGrid.frames(for: aspects, in: bounds.size)) where frame.width > 1 {
+        for (file, frame) in zip(files, places) where frame.width > 1 {
             NSGraphicsContext.saveGraphicsState()
             NSBezierPath(roundedRect: frame, xRadius: 5, yRadius: 5).addClip()
             if let image = store.readyImage(file) {

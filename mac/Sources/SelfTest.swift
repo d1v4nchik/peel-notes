@@ -1377,7 +1377,9 @@ final class SelfTest {
             snapshotNote(recipeWindow, "51-recipe")
             app.tossNote(recipeWindow.id)
 
-            let songWindow = app.addNote(song, focus: false)
+            var songCopy = song
+            songCopy.id = UUID()
+            let songWindow = app.addNote(songCopy, focus: false)
             snapshotNote(songWindow, "48-chords")
             app.library.model.selected = bookNote.id
             app.library.show(shelf: .all)
@@ -1402,6 +1404,21 @@ final class SelfTest {
 
         steps.append { [self] in
             snapshot(app.library.hosting, "56-library-posts", background: NSColor(white: 0.97, alpha: 1))
+            // The same pages at night.
+            app.settings.darkNotes = true
+            app.library.window.appearance = NSAppearance(named: .darkAqua)
+            app.library.model.shelf = .screen
+        }
+
+        steps.append { [self] in
+            snapshot(app.library.hosting, "57-library-screen-dark", background: NSColor(white: 0.1, alpha: 1))
+            app.library.model.shelf = .all
+        }
+
+        steps.append { [self] in
+            snapshot(app.library.hosting, "58-library-dark", background: NSColor(white: 0.1, alpha: 1))
+            app.settings.darkNotes = false
+            app.library.window.appearance = NSAppearance(named: .aqua)
             app.library.model.shelf = .diary
             app.library.model.selected = store.notes.first { $0.kind == "diary" }?.id
         }

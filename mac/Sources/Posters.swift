@@ -22,11 +22,11 @@ enum Posters {
         return URL(string: "https://simkl.in\(page[found])_m.webp")
     }
 
-    /// Simkl's banner carries the whole poster at full height against its right edge: cut that part out.
+    /// Simkl's banner carries the whole poster at full height against its right edge (428 of 1200 × 630 pixels): cut that part out.
     static func cutFromSimklBanner(_ data: Data) -> Data? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil), image.width > image.height else { return nil }
-        let width = Int((Double(image.height) * 2 / 3).rounded())
+        let width = Int((Double(image.height) * 0.68).rounded())
         guard let poster = image.cropping(to: CGRect(x: image.width - width, y: 0, width: width, height: image.height)) else { return nil }
         return pictureData(from: NSImage(cgImage: poster, size: NSSize(width: width, height: image.height)))
     }

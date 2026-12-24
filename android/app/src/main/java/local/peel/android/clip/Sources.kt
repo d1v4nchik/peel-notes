@@ -87,7 +87,7 @@ private fun Clipper.mediaFromAddress(url: String, site: String): ClipResult? {
 
 /** The poster at the right-hand edge of a Simkl banner. */
 private fun posterOf(b: Bitmap): Bitmap {
-    val width = b.height * 2 / 3
+    val width = (b.height * 0.68).toInt()
     return if (b.width > b.height * 1.15 && width > 0) Bitmap.createBitmap(b, b.width - width, 0, width, b.height) else b
 }
 

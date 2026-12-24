@@ -93,7 +93,7 @@ struct LibraryView: View {
 
     @ViewBuilder private func grid(_ notes: [Note], width: CGFloat) -> some View {
         // Masonry, like the phone: cards stack in columns with no gaps under the short ones.
-        let columns = max(1, Int((width + Self.gap) / (cardSize.width + Self.gap)))
+        let columns = max(1, Int(((width + Self.gap) / (cardSize.width + Self.gap)).rounded()))
         let column = (width - CGFloat(columns - 1) * Self.gap) / CGFloat(columns)
         HStack(alignment: .top, spacing: Self.gap) {
             ForEach(Array(masonry(notes, columns: columns, width: column).enumerated()), id: \.offset) { _, stack in
@@ -160,7 +160,7 @@ struct LibraryView: View {
 
     private func cardHeight(_ note: Note, width: CGFloat) -> CGFloat {
         switch note.cardLook {
-        case .cover: return width * 1.5
+        case .cover: return width * 1.5 + 55
         case .picture(let name): return width / store.cardAspect(name) + (note.cardTitle.isEmpty ? 0 : 50)
         case .written(let name):
             let perLine = max(10, (width - 32) / 6.5)
@@ -515,7 +515,7 @@ struct LibraryDetail: View {
                     }
                 }
             }
-            HStack(spacing: 7) {
+            HStack(spacing: 2) {
                 ForEach(NoteColor.allCases) { colour in
                     let swatch = Palette(color: colour)
                     Button { actions.setColour(note.id, colour) } label: {
@@ -528,7 +528,7 @@ struct LibraryDetail: View {
                     .buttonStyle(.plain).help(colour.label)
                 }
                 Spacer()
-                Button { actions.open(note.id) } label: { Label("Open as a Sticky", systemImage: "note.text") }
+                Button { actions.open(note.id) } label: { Label("Open as a Sticky", systemImage: "note.text") }.fixedSize()
             }
         }
         .padding(.top, 4)

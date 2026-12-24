@@ -163,7 +163,7 @@ struct LibraryCard: View {
     var body: some View {
         Group {
             switch note.cardLook {
-            case .cover: if let media = note.media { CoverArt(note: note, media: media, store: store) }
+            case .cover: if let media = note.media { CoverTile(note: note, media: media, store: store, actions: actions, selected: selected) }
             case .picture(let name): picture(name)
             case .written(let name): written(name)
             }
@@ -213,13 +213,16 @@ struct LibraryCard: View {
             VStack(alignment: .leading, spacing: 7) {
                 if let label = note.kindLabel {
                     Text(label).font(.system(size: 11, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color(nsColor: palette.isDark ? palette.pop : palette.color.deep)).lineLimit(1)
+                        .foregroundStyle(Color(nsColor: palette.isDark ? palette.pop : palette.color.deep)).lineLimit(2)
                 }
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    if let icon = note.icon, note.diary == nil { Text(icon) }
-                    Text(note.cardTitle.isEmpty ? note.title : note.cardTitle).lineLimit(3)
+                // A diary entry's label already says the date its title would repeat.
+                if note.diary.map({ Kinds.diaryHeading($0.date) }) != note.title {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        if let icon = note.icon, note.diary == nil { Text(icon) }
+                        Text(note.cardTitle.isEmpty ? note.title : note.cardTitle).lineLimit(3)
+                    }
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
                 }
-                .font(.system(size: 15, weight: .bold, design: .rounded))
                 let lines = note.cardLines(name == nil ? 8 : 4)
                 if !lines.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {

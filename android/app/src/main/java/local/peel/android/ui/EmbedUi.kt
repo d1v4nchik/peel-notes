@@ -93,7 +93,8 @@ fun EmbedCard(store: Store, note: Note, embed: Embed) {
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Rounded.PlayArrow, "Play", tint = Color.White, modifier = Modifier.size(44.dp)) }
         }
-        Row(
+        // Your own pictures don't come from anywhere, so there's nothing to say or open under them.
+        if (embed.kind != Embed.Kind.PHOTOS) Row(
             Modifier.fillMaxWidth().padding(top = 6.dp, start = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),

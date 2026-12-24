@@ -519,7 +519,7 @@ private fun CardMenu(store: Store, note: Note, open: Boolean, onOpen: () -> Unit
             text = { Text(label, style = PeelType.body.copy(color = tint)) }, onClick = { onClose(); action() },
         )
         item("Open", action = onOpen)
-        if (link != null) item("Open in ${note.embed?.kind?.label ?: media?.siteLabel ?: "browser"}") {
+        if (link != null) item("Open in ${note.embed?.takeIf { it.kind != local.peel.android.model.Embed.Kind.PHOTOS }?.kind?.label ?: media?.siteLabel ?: "browser"}") {
             runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link))) }
         }
         if (link != null) item("Share link") {
@@ -564,7 +564,7 @@ private fun PictureCard(store: Store, note: Note, picture: String, onHold: () ->
             )
         }
         val title = media?.title ?: note.title.takeIf { note.text.isNotBlank() }
-        val under = if (media != null) listOfNotNull(media.by, media.year).joinToString(" · ") else note.embed?.kind?.label ?: note.sourceHost.orEmpty()
+        val under = if (media != null) listOfNotNull(media.by, media.year).joinToString(" · ") else note.embed?.takeIf { it.kind != local.peel.android.model.Embed.Kind.PHOTOS }?.kind?.label ?: note.sourceHost.orEmpty()
         Column(Modifier.padding(start = 4.dp, end = 4.dp, top = 7.dp, bottom = 4.dp)) {
             title?.let { Text(it, style = PeelType.small.copy(fontWeight = FontWeight.SemiBold, color = Ink), maxLines = 2, overflow = TextOverflow.Ellipsis) }
             if (under.isNotBlank()) Text(under, style = PeelType.small.copy(fontSize = 11.5.sp, color = Ink.copy(alpha = 0.45f)), maxLines = 1, overflow = TextOverflow.Ellipsis)

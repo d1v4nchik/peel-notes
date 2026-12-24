@@ -25,7 +25,9 @@ data class Embed(
 ) {
     enum class Kind(val key: String, val label: String) {
         YOUTUBE("youtube", "YouTube"), INSTAGRAM("instagram", "Instagram"), TIKTOK("tiktok", "TikTok"),
-        VIDEO("video", "Video"), PINTEREST("pinterest", "Pinterest"), X("x", "X"), SUBSTACK("substack", "Substack");
+        VIDEO("video", "Video"), PINTEREST("pinterest", "Pinterest"), X("x", "X"), SUBSTACK("substack", "Substack"),
+        /** A picture note with several pictures of your own (not a post from anywhere). */
+        PHOTOS("photos", "Photos");
         companion object { fun from(key: String?) = entries.firstOrNull { it.key == key } }
     }
 
@@ -45,7 +47,7 @@ data class Embed(
     }
 
     /** A post or video from Instagram, Pinterest, X, TikTok or YouTube (not an essay). */
-    val isPost: Boolean get() = kind != Kind.SUBSTACK && kind != Kind.VIDEO
+    val isPost: Boolean get() = kind != Kind.SUBSTACK && kind != Kind.VIDEO && kind != Kind.PHOTOS
 
     /** True for YouTube Shorts, reels and TikToks: tall videos. */
     val tall: Boolean get() = kind == Kind.TIKTOK || kind == Kind.INSTAGRAM || kind == Kind.X || url?.contains("/shorts/") == true
@@ -105,6 +107,10 @@ data class Embed(
                 val kind = Kind.from(o["kind"]?.stringOrNull()) ?: return@let
                 val url = o["url"]?.stringOrNull()
                 val parsed = url?.let { fromUrl(it) }
+                // Pictures added to something saved from a post: still that post, with all its pictures.
+                if (kind == Kind.PHOTOS) note.source?.let { fromUrl(it) }?.let { post ->
+                    return post.copy(images = (o["images"] as? JsonArray)?.mapNotNull { it.stringOrNull() }.orEmpty())
+                }
                 return Embed(
                     kind, url, parsed?.id,
                     title = o["title"]?.stringOrNull(),

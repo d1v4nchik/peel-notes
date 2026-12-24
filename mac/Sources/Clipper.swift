@@ -275,12 +275,12 @@ final class Clipper {
         return text
     }
 
-    /// Clips the page in the front browser window. `text` / `picture` are used when something was dropped.
-    func clipPage(text: String? = nil, picture: Data? = nil) {
+    /// Clips the page in the front browser window. `text` is used when some was dropped.
+    func clipPage(text: String? = nil) {
         guard !Stealth else { return }
         guard let browser = frontBrowser() else {
-            if text != nil || picture != nil {
-                addClip(page: nil, text: text, picture: picture)
+            if text != nil {
+                addClip(page: nil, text: text)
             } else {
                 app.toast.show("open a page in Safari, Chrome, Arc, Brave or Edge first")
             }
@@ -292,10 +292,10 @@ final class Clipper {
             switch result {
             case .success(let page):
                 let chosen = text ?? (page.selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? self.recentlyCopiedText() : nil)
-                self.addClip(page: page, text: chosen, picture: picture)
+                self.addClip(page: page, text: chosen)
             case .failure(let error):
-                if text != nil || picture != nil {
-                    self.addClip(page: nil, text: text, picture: picture)
+                if text != nil {
+                    self.addClip(page: nil, text: text)
                     return
                 }
                 switch error {
@@ -331,33 +331,15 @@ final class Clipper {
         handle(pasteboard, fromWeb: true)
     }
 
-    /// Whether a dragged picture really came off a web page: it carries a web address (files and screenshots
-    /// don't) and the browser is the app in front. A browser merely being open says nothing.
-    private func cameFromBrowser(_ pasteboard: NSPasteboard) -> Bool {
-        guard !Stealth, Clipper.carriesWebAddress(pasteboard),
-              let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else { return false }
-        return Clipper.safariLike.union(Clipper.chromiumLike).contains(front)
-    }
-
-    static func carriesWebAddress(_ pasteboard: NSPasteboard) -> Bool {
-        let types = pasteboard.types ?? []
-        guard !types.contains(.fileURL) else { return false }
-        return types.contains(.html) || pasteboard.string(forType: .URL).flatMap(webURL(in:)) != nil
-    }
-
     private func handle(_ pasteboard: NSPasteboard, fromWeb: Bool) -> Bool {
         let text = pasteboard.string(forType: .string)
         let linkName = pasteboard.string(forType: NSPasteboard.PasteboardType("public.url-name"))
 
-        // A picture (dragged off a page, an image file, or a copied image) — checked first, because
-        // pictures dragged from the web also carry their web address.
+        // A picture (dragged off a page, an image file, or a copied image) is always a picture note, never a
+        // web clip. Checked first, because pictures dragged from the web also carry their web address.
         let found = pictures(from: pasteboard)
-        if let first = found.first {
-            if fromWeb, found.count == 1, !first.isScreenshot, cameFromBrowser(pasteboard) {
-                clipPage(picture: first.data)
-            } else {
-                addPictures(found)
-            }
+        if !found.isEmpty {
+            addPictures(found)
             return true
         }
 
@@ -377,11 +359,7 @@ final class Clipper {
         // A picture (dragged image, image file, or copied image).
         let hasFile = pasteboard.types?.contains(.fileURL) == true
         if text == nil || hasFile, let png = NSImage(pasteboard: pasteboard).flatMap({ pictureData(from: $0) }) {
-            if fromWeb, cameFromBrowser(pasteboard) {
-                clipPage(picture: png)
-            } else {
-                addClip(page: nil, text: nil, picture: png)
-            }
+            addClip(page: nil, text: nil, picture: png)
             return true
         }
 

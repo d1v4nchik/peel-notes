@@ -691,7 +691,7 @@ final class SelfTest {
             drag.setData(picture.tiffRepresentation, forType: .tiff)
             drag.setString("https://example.com/cat.png", forType: .URL)
             drag.setString("https://example.com/cat.png", forType: .string)
-            check("a picture dragged off a web page counts as a picture", pictures(from: drag).count == 1 && Clipper.carriesWebAddress(drag))
+            check("a picture dragged off a web page counts as a picture", pictures(from: drag).count == 1)
             let count = store.notes.count
             _ = app.clipper.handleDrop(drag)
             check("…and dropping it on the corner pad makes a picture note, not a link",
@@ -718,7 +718,6 @@ final class SelfTest {
             let plainFile = file("holiday.png", coloured(.systemOrange, 240, 240))
             drag.clearContents()
             drag.writeObjects([shotFile as NSURL])
-            check("a dragged screenshot file doesn't count as coming off a web page", !Clipper.carriesWebAddress(drag))
             var before = store.notes.count
             _ = app.clipper.handleDrop(drag)
             let dropped = store.notes.last
@@ -726,6 +725,14 @@ final class SelfTest {
                   store.notes.count == before + 1 && dropped?.isScreenshot == true && dropped?.saved == true && dropped?.source == nil
                   && dropped?.allTags.contains(AutoTag.screenshot) == true && dropped?.allTags.contains(AutoTag.web) == false)
             if let id = dropped?.id { app.tossNote(id) }
+            drag.clearContents()
+            drag.writeObjects([plainFile as NSURL])
+            _ = app.clipper.handleDrop(drag)
+            let ordinary = store.notes.last
+            check("dropping any other picture makes a plain picture note: not a screenshot, not a web clip",
+                  ordinary?.image != nil && ordinary?.isScreenshot == false && ordinary?.source == nil
+                  && ordinary?.allTags.contains(AutoTag.picture) == true && ordinary?.allTags.contains(AutoTag.web) == false)
+            if let id = ordinary?.id { app.tossNote(id) }
             check("screenshots are known by macOS's own mark, in any language; other pictures aren't",
                   Screenshots.isScreenshot(marked) && !Screenshots.isScreenshot(plainFile))
 

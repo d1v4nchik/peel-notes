@@ -1340,7 +1340,7 @@ final class SelfTest {
                   Posters.simkl(in: #"<img src="https://simkl.in/posters/74/74415673dcdc9cdd_ca.webp">"#)?.absoluteString == "https://simkl.in/posters/74/74415673dcdc9cdd_m.webp")
             let shareBanner = NSImage(size: NSSize(width: 1200, height: 630), flipped: false) { r in
                 NSColor.darkGray.setFill(); r.fill()
-                NSColor.systemPink.setFill(); NSRect(x: 780, y: 0, width: 420, height: 630).fill(); return true }
+                NSColor.systemPink.setFill(); NSRect(x: 772, y: 0, width: 428, height: 630).fill(); return true }
             let bannerData = pngData(from: shareBanner)!
             let cut = Posters.cutFromSimklBanner(bannerData)
             check("a wide share banner counts as a banner, a cover doesn't", Posters.isBanner(bannerData) && !Posters.isBanner(NSSize(width: 340, height: 500)))

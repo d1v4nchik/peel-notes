@@ -314,7 +314,7 @@ struct LibraryView: View {
                 if let emoji { Text(emoji == "#" ? "🏷" : emoji).frame(width: 18) }
                 Text(title).lineLimit(1)
                 Spacer()
-                if count > 0 { Text("\(count)").foregroundStyle(.tertiary) }
+                if count > 0 { Text("\(count)").foregroundStyle(.secondary) }
             }
             .font(.system(size: 13, weight: on ? .semibold : .medium, design: .rounded))
             .foregroundStyle(Color.primary.opacity(on ? 1 : 0.8))
@@ -864,7 +864,7 @@ extension Note {
     /// "📔 Wednesday, 3 December · 😊", "🎸 Key of G". Nil for ordinary notes.
     var kindLabel: String? {
         if let media { return "\(media.type.emoji) " + Media.shortLabel(media.status, for: media.type) }
-        if let diary { return "📔 " + Kinds.diaryHeading(diary.date) + (diary.mood.map { " · " + $0 } ?? "") }
+        if let diary { return "📔 " + Kinds.diaryHeading(diary.date) + (diary.mood.map { "\u{00A0}" + $0 } ?? "") }
         if kind == "chords" {
             let info = chords
             return "🎸 " + (info?.key.map { "Key of " + $0 } ?? "Chords") + (info?.capo.map { " · capo " + $0 } ?? "")

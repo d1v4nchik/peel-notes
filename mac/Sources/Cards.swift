@@ -186,7 +186,7 @@ struct LibraryCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(note.cardTitle).font(.system(size: 12.5, weight: .medium, design: .rounded)).lineLimit(2)
                     if note.webLink != nil {
-                        Text(note.webSiteName).font(.system(size: 11, design: .rounded)).foregroundStyle(.tertiary).lineLimit(1)
+                        Text(note.webSiteName).font(.system(size: 11, design: .rounded)).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 .padding(.horizontal, 3)

@@ -116,6 +116,22 @@ extension Note {
         }
     }
 
+    /// A post from Instagram, Pinterest or X: photos, carousels and pins count, not just videos.
+    /// Older clips (and pictures dragged off those sites) only have the link they came from.
+    var isPost: Bool {
+        let kind = embed?.kind ?? source.flatMap(Embed.kind(for:))
+        return ["instagram", "pinterest", "x", "tiktok", "youtube"].contains(kind ?? "")
+    }
+
+    /// Where this note came from on the web, if anywhere.
+    var webLink: URL? { VideoPlayer.link(for: self) ?? (media?.link ?? source).flatMap(URL.init(string:)) }
+
+    /// "Instagram", "Simkl", "example.com".
+    var webSiteName: String {
+        if hasPlayer { return VideoPlayer.siteName(for: self) }
+        return media?.siteLabel ?? webLink?.host.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 } ?? "Browser"
+    }
+
     /// Something that plays at the top of the note: a YouTube id, or a post/video embed.
     var hasPlayer: Bool { video != nil || embed?.playerURL != nil || embed?.kind == "video" }
 }

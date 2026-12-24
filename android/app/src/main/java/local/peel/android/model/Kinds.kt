@@ -64,7 +64,7 @@ data class Media(
     val siteLabel: String?
         get() = when (site) {
             "goodreads" -> "Goodreads"; "fable" -> "Fable"; "letterboxd" -> "Letterboxd"; "imdb" -> "IMDb"
-            "trakt" -> "Trakt"; "simkl" -> "Simkl"; "openlibrary" -> "Open Library"; "itunes" -> "Apple TV"
+            "trakt" -> "Trakt"; "simkl" -> "Simkl"; "openlibrary" -> "Open Library"; "itunes" -> "Apple TV"; "tvmaze" -> "TVmaze"
             else -> null
         }
 
@@ -188,7 +188,7 @@ object ChordSheets {
 /** Which shelf of the library a note belongs on. */
 enum class Shelf(val label: String, val emoji: String) {
     ALL("Notes", "🗒"), RECIPES("Recipes", "🍳"), BOOKS("Books", "📚"), SCREEN("Movies & shows", "🎬"), BUCKET("Bucket lists", "🪣"),
-    DIARY("Diary", "📔"), CHORDS("Chords", "🎸"), VIDEOS("Videos", "▶️");
+    DIARY("Diary", "📔"), CHORDS("Chords", "🎸"), VIDEOS("Videos & posts", "🎞");
 
     /** Want / Reading / Read (or Watchlist / Watching / Watched) apply to this shelf. */
     val hasStatus: Boolean get() = this == BOOKS || this == SCREEN
@@ -207,7 +207,8 @@ enum class Shelf(val label: String, val emoji: String) {
         BUCKET -> note.kind == "bucket"
         DIARY -> note.kind == "diary"
         CHORDS -> note.kind == "chords"
-        VIDEOS -> note.embed?.isVideoIn(note) == true
+        // Photo posts and pins count too; only real videos get a ▶.
+        VIDEOS -> note.embed?.let { it.isPost || it.isVideoIn(note) } == true
     }
 }
 

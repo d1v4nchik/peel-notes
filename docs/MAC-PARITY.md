@@ -80,6 +80,8 @@ Recipes stay as they are: text plus the `recipe` tag.
 **Search sources (no API keys):** books from Open Library (`openlibrary.org/search.json`, covers from `covers.openlibrary.org`);
 movies and shows from the iTunes Search API (`media=movie` / `media=tvShow`). Links shared from Goodreads, Fable, Letterboxd, IMDb,
 Trakt or Simkl become media notes via the page's og:title / og:image / description.
+Simkl's og:image is a wide share banner, so its cover is the page's own poster (`simkl.in/posters/…_m.webp`), or failing that
+the poster cut out of the banner's right-hand edge.
 **Ultimate Guitar:** the page's `data-content` JSON holds the sheet at `store.page.data.tab_view.wiki_tab.content`,
 with chords marked `[ch]Am[/ch]`. Convert it to `[Am]`.
 
@@ -104,7 +106,7 @@ Commits are authored by the repository owner only, with no co‑author trailers.
   ("für 4 Personen", "para 4 personas", "2人分"…) in many languages. **✨ Process** always formats a pasted blob: if no clear
   ingredient list is found, lines with amounts become ingredients and the rest become steps. **Ingredient icons:**
   `Recipes.iconFor()` maps ingredient words in many languages to an emoji (🌾 flour/Mehl/harina, 🥚 egg/Eier/huevos…).
-- **Library:** shelves (All, Recipes, Books, Movies & Shows, Bucket list, Diary, Chords, Videos), book/movie/show search,
+- **Library:** shelves (All, Recipes, Books, Movies & Shows, Bucket list, Diary, Chords, Videos & posts: videos plus Instagram photos, Pinterest pins and X posts), book/movie/show search,
   Want / Reading / Read (or Watchlist / Watching / Watched) with dates stamped on change, half‑star ratings.
 - **Fetching tips:** some sites (IMDb) show a bot check to browsers; retry with User‑Agent `facebookexternalhit/1.1`
   (how link previews fetch). X posts: `https://cdn.syndication.twimg.com/tweet-result?id=<id>&token=a` (text, author, photos).

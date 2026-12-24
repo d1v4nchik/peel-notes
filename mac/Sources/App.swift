@@ -276,6 +276,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         controller.focus()
     }
 
+    /// Changes a note's colour, whether or not it's on screen.
+    func setColour(_ id: UUID, _ colour: NoteColor) {
+        if let controller = windows.controller(for: id) { controller.setColor(colour) } else { store.update(id, touch: true) { $0.color = colour } }
+    }
+
     func pinAllOnTop() {
         for note in store.open where !note.pinned {
             windows.controller(for: note.id)?.setPinned(true)
@@ -429,17 +434,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func buildMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
+        // Shown the Mac's way, lined up on the right (the hot keys themselves work everywhere).
+        func shortcut(_ key: String, _ item: NSMenuItem) -> NSMenuItem {
+            item.keyEquivalent = key
+            item.keyEquivalentModifierMask = [.control, .option]
+            return item
+        }
 
-        menu.addItem(ActionItem("New Note                          ⌃⌥N") { [weak self] in self?.newNote() })
+        menu.addItem(shortcut("n", ActionItem("New Note") { [weak self] in self?.newNote() }))
         let colors = NSMenuItem(title: "New Note In", action: nil, keyEquivalent: "")
         colors.submenu = NSMenu()
         for color in NoteColor.allCases {
             colors.submenu?.addItem(ActionItem(color.label, image: swatch(color)) { [weak self] in self?.newNote(color: color) })
         }
         menu.addItem(colors)
-        menu.addItem(ActionItem("New Note from Clipboard    ⌃⌥V") { [weak self] in self?.clipper.newFromClipboard() })
-        menu.addItem(ActionItem("Clip Web Page                    ⌃⌥C") { [weak self] in self?.clipper.clipPage() })
-        menu.addItem(ActionItem("Screenshot onto a Note      ⌃⌥S") { [weak self] in self?.clipper.screenshot() })
+        menu.addItem(shortcut("v", ActionItem("New Note from Clipboard") { [weak self] in self?.clipper.newFromClipboard() }))
+        menu.addItem(shortcut("c", ActionItem("Clip Web Page") { [weak self] in self?.clipper.clipPage() }))
+        menu.addItem(shortcut("s", ActionItem("Screenshot onto a Note") { [weak self] in self?.clipper.screenshot() }))
         menu.addItem(.separator())
         menu.addItem(ActionItem("Open Peel Library…") { [weak self] in self?.library.show() })
 

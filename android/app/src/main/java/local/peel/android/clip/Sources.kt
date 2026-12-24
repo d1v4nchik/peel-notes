@@ -1,5 +1,8 @@
 package local.peel.android.clip
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -9,13 +12,17 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
+import local.peel.android.data.Store
 import local.peel.android.model.ChordSheets
 import local.peel.android.model.Chords
 import local.peel.android.model.Embed
 import local.peel.android.model.Media
 import local.peel.android.model.NoteColor
 import local.peel.android.model.RecipeImport
+import local.peel.android.model.media
 import local.peel.android.model.stringOrNull
+import local.peel.android.model.withMedia
+import java.io.File
 
 /** Book / movie / show sites whose links become media notes. */
 object MediaLinks {
@@ -55,9 +62,56 @@ internal fun Clipper.clipMedia(url: String, site: String): ClipResult? {
     if (by == null) by = page.meta("twitter:data1")?.takeIf { page.meta("twitter:label1")?.contains("Directed", true) == true }
     var year: String? = null
     Regex("""^(.*?)\s*\((?:TV Series |TV Mini Series )?(\d{4})(?:[–-]\d{0,4}\s*)?\)\s*$""").find(title)?.let { year = it.groupValues[2]; title = it.groupValues[1] }
-    val cover = page.meta("og:image")?.let { downloadImage(absolute(page.url, it)) }
+    val cover = bestCover(site, page)
     val media = Media(type, title.trim(), by, year, cover, link = page.url, site = site, summary = description?.take(1200))
     return saveMedia(media)
+}
+
+/**
+ * The real poster. Simkl's link preview is a wide banner (title, advert and a small poster), so its poster is taken
+ * from the page instead, or cut out of the banner, where it fills the right-hand edge.
+ */
+private fun Clipper.bestCover(site: String, page: Clipper.Page): String? {
+    val preview = page.meta("og:image")?.let { absolute(page.url, it) }
+    if (site == "simkl") {
+        Regex("""/posters/\d+/[0-9a-zA-Z]+""").find(page.html.replace("\\/", "/"))?.value
+            ?.let { downloadImage("https://simkl.in${it}_m.webp") }?.let { return it }
+        return preview?.let { url ->
+            downloadImage(url) { b ->
+                val width = b.height * 2 / 3
+                if (b.width > b.height * 1.15 && width > 0) Bitmap.createBitmap(b, b.width - width, 0, width, b.height) else b
+            }
+        }
+    }
+    return preview?.let { downloadImage(it) }
+}
+
+/**
+ * Films and shows whose saved cover is one of Simkl's wide banners get the proper poster (the Mac does the same).
+ * Each is tried once each time Peel starts.
+ */
+object CoverRepair {
+    private val tried = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    suspend fun run(context: Context) = withContext(Dispatchers.IO) {
+        val store = Store.get(context)
+        val clipper = Clipper(context)
+        for (note in store.notes.value) {
+            val media = note.media ?: continue
+            val link = media.link ?: continue
+            val old = media.cover?.let(store::imageFile)?.takeIf { it.exists() } ?: continue
+            if (media.site != "simkl" || !isBanner(old) || !tried.add(note.id)) continue
+            val cover = clipper.fetchPreview(link)?.let { clipper.bestCover("simkl", it) } ?: continue
+            if (isBanner(store.imageFile(cover))) continue
+            store.update(note.id) { n -> n.media?.let { n.withMedia(it.copy(cover = cover)) } ?: n }
+        }
+    }
+
+    private fun isBanner(file: File): Boolean {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, o)
+        return o.outWidth > o.outHeight * 1.15
+    }
 }
 
 /** A new library entry: the title line, room for your thoughts, and the media details. */

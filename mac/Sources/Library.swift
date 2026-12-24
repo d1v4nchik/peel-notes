@@ -21,6 +21,19 @@ struct LibraryActions {
     var newBucket: () -> Void
     var settings: () -> Void
     var makeCard: (UUID) -> Void
+    var chooseCover: (UUID) -> Void = { _ in }
+    var setColour: (UUID, NoteColor) -> Void = { _, _ in }
+    var toggleTag: (UUID, String) -> Void = { _, _ in }
+    var export: (UUID, ExportChoice) -> Void = { _, _ in }
+    var editTags: () -> Void = {}
+}
+
+enum CardSize: String, CaseIterable, Identifiable {
+    case small, medium, large
+    var id: String { rawValue }
+    var label: String { rawValue.capitalized }
+    /// About how wide a card is; columns share out what's left.
+    var width: CGFloat { switch self { case .small: return 170; case .medium: return 220; case .large: return 290 } }
 }
 
 struct LibraryView: View {
@@ -31,6 +44,9 @@ struct LibraryView: View {
     /// Which of Reading / Want / Read show on the Books and Movies & Shows shelves (all on unless switched off).
     @AppStorage("library.hiddenStatuses.books") private var hiddenBooks = ""
     @AppStorage("library.hiddenStatuses.screen") private var hiddenScreen = ""
+    @AppStorage("library.cardSize") private var cardSize = CardSize.medium
+    @AppStorage("library.sort") private var sort = PadSort.edited
+    @FocusState private var searchFocused: Bool
 
     private var hasStatuses: Bool { model.shelf == .books || model.shelf == .screen }
     private var mediaType: Media.Kind { model.shelf == .books ? .book : .movie }
@@ -54,98 +70,123 @@ struct LibraryView: View {
             ForEach(Self.sectionOrder, id: \.self) { status in
                 let on = isShown(status)
                 Button { withAnimation(.easeOut(duration: 0.15)) { toggle(status) } } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(on ? libraryHeart : .secondary)
                         Text(Media.shortLabel(status, for: mediaType))
                     }
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(on ? Color.white : .primary.opacity(0.7))
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Capsule().fill(on ? libraryHeart : Color.primary.opacity(0.06)))
+                    .foregroundStyle(Color.primary.opacity(on ? 0.9 : 0.5))
+                    .padding(.horizontal, 11).padding(.vertical, 6)
+                    .background(Capsule().fill(Color.primary.opacity(on ? 0.08 : 0)))
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(on ? 0 : 0.14)))
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
             }
             Spacer()
         }
-        .padding(.horizontal, 16).padding(.bottom, 8)
+        .padding(.horizontal, 28).padding(.bottom, 6)
     }
+
+    private static let gap: CGFloat = 18
 
     @ViewBuilder private func grid(_ notes: [Note], width: CGFloat) -> some View {
         // Masonry, like the phone: cards stack in columns with no gaps under the short ones.
-        let columns = max(1, Int((width - 32 + 14) / 214))
-        HStack(alignment: .top, spacing: 14) {
-            ForEach(Array(masonry(notes, columns: columns).enumerated()), id: \.offset) { _, column in
-                LazyVStack(spacing: 14) {
-                    ForEach(column) { note in card(note) }
+        let columns = max(1, Int((width + Self.gap) / (cardSize.width + Self.gap)))
+        let column = (width - CGFloat(columns - 1) * Self.gap) / CGFloat(columns)
+        HStack(alignment: .top, spacing: Self.gap) {
+            ForEach(Array(masonry(notes, columns: columns, width: column).enumerated()), id: \.offset) { _, stack in
+                LazyVStack(spacing: Self.gap + 2) {
+                    ForEach(stack) { note in
+                        pickable(LibraryCard(note: note, store: store, actions: actions, selected: model.selected == note.id), note)
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .top)
+                .frame(width: max(1, column), alignment: .top)
             }
         }
     }
 
     /// Books and films as a gallery of covers.
     private func coverGrid(_ notes: [Note]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 138, maximum: 180), spacing: 20, alignment: .top)], alignment: .leading, spacing: 24) {
+        let width = cardSize.width * 0.72
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: width, maximum: width * 1.35), spacing: 22, alignment: .top)], alignment: .leading, spacing: 28) {
             ForEach(notes) { note in
                 if let media = note.media {
-                    CoverTile(note: note, media: media, store: store, selected: model.selected == note.id)
-                        .onTapGesture(count: 2) { actions.open(note.id) }
-                        .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { model.selected = note.id } }
-                        .contextMenu {
-                            Button("Open as a Sticky") { actions.open(note.id) }
-                            Button("Delete", role: .destructive) { actions.delete(note.id) }
-                        }
+                    pickable(CoverTile(note: note, media: media, store: store, actions: actions, selected: model.selected == note.id), note)
                 }
             }
         }
     }
 
+    /// Click to look at it on the right, double-click to open it as a sticky, right-click for everything else.
+    private func pickable<Card: View>(_ card: Card, _ note: Note) -> some View {
+        card
+            .onTapGesture(count: 2) { actions.open(note.id) }
+            .onTapGesture { withAnimation(.easeOut(duration: 0.18)) { model.selected = note.id } }
+            .contextMenu { NoteMenu(note: note, store: store, actions: actions) }
+    }
+
     /// Books / films grouped Reading → Want → Read (only the ones switched on).
-    @ViewBuilder private func sections(_ notes: [Note], width: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
+    private func sections(_ notes: [Note]) -> some View {
+        VStack(alignment: .leading, spacing: 30) {
             ForEach(Self.sectionOrder.filter(isShown), id: \.self) { status in
                 let group = notes.filter { $0.media?.status == status }
                 if !group.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 6) {
-                            Text(Media.shortLabel(status, for: mediaType)).font(.system(size: 14, weight: .bold, design: .rounded))
-                            Text("\(group.count)").font(.system(size: 12, weight: .semibold, design: .rounded)).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(alignment: .firstTextBaseline, spacing: 7) {
+                            Text(Media.shortLabel(status, for: mediaType)).font(.system(size: 17, weight: .medium, design: .serif))
+                            Text("\(group.count)").font(.system(size: 12, weight: .medium, design: .rounded)).foregroundStyle(.tertiary)
                         }
                         coverGrid(group)
                     }
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-
-    /// Puts each card in the shortest column so far (by a rough guess at its height).
-    private func masonry(_ notes: [Note], columns: Int) -> [[Note]] {
+    /// Puts each card in the shortest column so far (by a close guess at its height).
+    private func masonry(_ notes: [Note], columns: Int, width: CGFloat) -> [[Note]] {
         var out = Array(repeating: [Note](), count: columns)
         var heights = Array(repeating: CGFloat(0), count: columns)
         for note in notes {
             let i = heights.firstIndex(of: heights.min() ?? 0) ?? 0
             out[i].append(note)
-            var h: CGFloat = 90
-            if note.media?.cover != nil { h += 220 } else if note.image != nil { h += 130 }
-            if note.media == nil { h += CGFloat(min(6, note.bodyLines.components(separatedBy: "\n").count + note.bodyLines.count / 40)) * 16 }
-            heights[i] += h
+            heights[i] += Self.gap + cardHeight(note, width: width)
         }
         return out
     }
 
-    private func card(_ note: Note) -> some View {
-        LibraryCard(note: note, store: store, selected: model.selected == note.id)
-            .onTapGesture(count: 2) { actions.open(note.id) }
-            .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { model.selected = note.id } }
-            .contextMenu {
-                Button("Open as a Sticky") { actions.open(note.id) }
-                if note.media == nil, note.kind == nil, SpecialLinks.link(in: note) != nil {
-                    Button("Turn into a Card") { actions.makeCard(note.id) }
-                }
-                Button("Delete", role: .destructive) { actions.delete(note.id) }
-            }
+    private func cardHeight(_ note: Note, width: CGFloat) -> CGFloat {
+        switch note.cardLook {
+        case .cover: return width * 1.5
+        case .picture(let name): return width / store.cardAspect(name) + (note.cardTitle.isEmpty ? 0 : 50)
+        case .written(let name):
+            let perLine = max(10, (width - 32) / 6.5)
+            let lines = note.cardLines(name == nil ? 8 : 4).reduce(CGFloat(0)) { $0 + min(4, (CGFloat($1.text.count) / perLine).rounded(.up)) }
+            return (name.map { width / max(1, store.cardAspect($0)) } ?? 0) + 56 + lines * 19
+        }
+    }
+
+    /// Right-click on the empty part of the page: make something, or change how the page looks.
+    @ViewBuilder private var pageMenu: some View {
+        Button("New Note") { actions.newNote() }
+        Menu("New") { newItems }
+        Divider()
+        if model.shelf != .diary {
+            Picker("Sort By", selection: $sort) { ForEach(PadSort.allCases) { Text($0.label).tag($0) } }.pickerStyle(.menu)
+        }
+        Picker("Card Size", selection: $cardSize) { ForEach(CardSize.allCases) { Text($0.label).tag($0) } }.pickerStyle(.menu)
+    }
+
+    @ViewBuilder private var newItems: some View {
+        Button("Diary Entry for Today") { actions.newDiary() }
+        Button("Bucket List") { actions.newBucket() }
+        Divider()
+        Button("Book…") { model.searching = .book }
+        Button("Movie…") { model.searching = .movie }
+        Button("Show…") { model.searching = .show }
     }
 
     private var notes: [Note] {
@@ -158,7 +199,15 @@ struct LibraryView: View {
                 || $0.allTags.contains { $0.lowercased().contains(q) } }
             .sorted { a, b in
                 if model.shelf == .diary { return (a.diary?.date ?? "") > (b.diary?.date ?? "") }
-                return a.updatedAt > b.updatedAt
+                switch sort {
+                case .edited: return a.updatedAt > b.updatedAt
+                case .created: return a.createdAt > b.createdAt
+                case .title: return a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
+                case .color:
+                    let order = NoteColor.allCases
+                    let x = order.firstIndex(of: a.color) ?? 0, y = order.firstIndex(of: b.color) ?? 0
+                    return x == y ? a.updatedAt > b.updatedAt : x < y
+                }
             }
     }
 
@@ -187,23 +236,35 @@ struct LibraryView: View {
                 GeometryReader { geo in
                     ScrollView {
                         let shown = notes
-                        if shown.isEmpty {
-                            empty
-                        } else if hasStatuses && model.tag == nil {
-                            sections(shown, width: geo.size.width).padding(16)
-                        } else {
-                            grid(shown, width: geo.size.width).padding(16)
+                        Group {
+                            if shown.isEmpty {
+                                empty
+                            } else if hasStatuses && model.tag == nil {
+                                sections(shown)
+                            } else {
+                                grid(shown, width: geo.size.width - 56)
+                            }
                         }
+                        .padding(.horizontal, 28).padding(.top, 14).padding(.bottom, 40)
+                        .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .top)
+                        .background(Color.clear.contentShape(Rectangle()).onTapGesture(perform: deselect))
                     }
+                    .contextMenu { pageMenu }
                 }
             }
             .frame(minWidth: 380)
             if let id = model.selected, let note = store.note(id) {
                 Divider()
-                LibraryDetail(note: note, store: store, actions: actions)
-                    .frame(width: 360)
+                LibraryDetail(note: note, store: store, actions: actions, close: deselect)
+                    .frame(width: 380)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
+        }
+        .background(Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(hex: 0x1B1A1D) : NSColor(hex: 0xF8F7F6) }))
+        .background {
+            // Esc closes the note on the right; ⌘F goes to the search line.
+            Button("") { deselect() }.keyboardShortcut(.cancelAction).opacity(0)
+            Button("") { searchFocused = true }.keyboardShortcut("f").opacity(0)
         }
         .onAppear { CoverRepair.run(store) }
         .sheet(item: Binding(get: { model.searching.map(SearchKind.init) }, set: { model.searching = $0?.kind })) { item in
@@ -213,6 +274,8 @@ struct LibraryView: View {
             }
         }
     }
+
+    private func deselect() { withAnimation(.easeOut(duration: 0.18)) { model.selected = nil } }
 
     private struct SearchKind: Identifiable { let kind: Media.Kind; var id: String { kind.rawValue } }
 
@@ -236,6 +299,7 @@ struct LibraryView: View {
                     ForEach(tags, id: \.self) { tag in
                         sideRow(Tags.split(tag).name, emoji: Tags.emoji(tag), count: tagCounts[tag] ?? 0,
                                 on: model.tag == tag) { model.shelf = .all; model.tag = tag }
+                            .contextMenu { Button("Edit Tags…") { actions.editTags() } }
                     }
                 }
             }
@@ -246,49 +310,44 @@ struct LibraryView: View {
     private func sideRow(_ title: String, symbol: String? = nil, emoji: String? = nil, count: Int, on: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                if let symbol { Image(systemName: symbol).frame(width: 18).foregroundStyle(on ? Color.white : libraryHeart) }
+                if let symbol { Image(systemName: symbol).frame(width: 18).foregroundStyle(on ? AnyShapeStyle(libraryHeart) : AnyShapeStyle(.secondary)) }
                 if let emoji { Text(emoji == "#" ? "🏷" : emoji).frame(width: 18) }
                 Text(title).lineLimit(1)
                 Spacer()
-                if count > 0 { Text("\(count)").foregroundStyle(on ? Color.white.opacity(0.8) : .secondary) }
+                if count > 0 { Text("\(count)").foregroundStyle(.tertiary) }
             }
-            .font(.system(size: 13, weight: .medium, design: .rounded))
-            .foregroundStyle(on ? Color.white : .primary)
+            .font(.system(size: 13, weight: on ? .semibold : .medium, design: .rounded))
+            .foregroundStyle(Color.primary.opacity(on ? 1 : 0.8))
             .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(on ? libraryHeart : .clear))
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(on ? 0.08 : 0)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
+    /// One big quiet search line says where you are and finds things; no bar of buttons.
     private var toolbar: some View {
-        HStack(spacing: 10) {
-            Text(model.tag.map { Tags.split($0).name } ?? model.shelf.label)
-                .font(.system(size: 20, weight: .bold, design: .rounded))
-            Spacer()
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search", text: $model.query).textFieldStyle(.plain)
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
+            let place = (model.tag.map { Tags.split($0).name } ?? model.shelf.label).lowercased()
+            TextField("", text: $model.query, prompt: Text("Search \(place)…").italic())
+                .textFieldStyle(.plain)
+                .font(.system(size: 27, weight: .regular, design: .serif))
+                .focused($searchFocused)
+            if !model.query.isEmpty {
+                Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
+                    .buttonStyle(.plain).help("Clear the search")
             }
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .frame(width: 200)
-            .background(Capsule().fill(Color.primary.opacity(0.06)))
             Menu {
-                Button("New Note") { actions.newNote() }
-                Button("Diary Entry for Today") { actions.newDiary() }
-                Button("Bucket List") { actions.newBucket() }
-                Divider()
-                Button("Add a Book…") { model.searching = .book }
-                Button("Add a Movie…") { model.searching = .movie }
-                Button("Add a Show…") { model.searching = .show }
+                Button("Note") { actions.newNote() }
+                newItems
             } label: {
-                Image(systemName: "plus").font(.system(size: 13, weight: .bold))
+                Image(systemName: "plus").font(.system(size: 15, weight: .semibold))
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.borderlessButton).menuIndicator(.hidden)
             .fixedSize()
             .help("New note, diary entry, bucket list, or add a book / movie / show")
         }
-        .padding(.horizontal, 16).padding(.top, 30).padding(.bottom, 10)
+        .padding(.horizontal, 28).padding(.top, 34).padding(.bottom, 14)
     }
 
     private var empty: some View {
@@ -313,89 +372,13 @@ struct LibraryView: View {
         case .screen: return "Your watchlist. Search, or share an IMDb, Letterboxd, Trakt or Simkl link."
         case .chords: return "Clip a song from Ultimate Guitar and its chords land here."
         case .recipes: return "Notes tagged recipe."
-        case .videos: return "YouTube, Instagram, TikTok, Pinterest and X clips."
+        case .videos: return "Videos, Instagram photos, Pinterest pins and other posts you clip land here."
         default: return model.query.isEmpty ? "Nothing here yet." : "No notes match."
         }
     }
 }
 
 // MARK: - Cards
-
-struct LibraryCard: View {
-    let note: Note
-    let store: Store
-    let selected: Bool
-    @State private var hovering = false
-
-    private var palette: Palette { Palette(color: note.color) }
-    private var picture: NSImage? {
-        (note.media?.cover ?? note.image).flatMap { store.thumbnail($0) ?? store.cachedImage($0) }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let picture {
-                Image(nsImage: picture).resizable().scaledToFill()
-                    .frame(maxWidth: .infinity)
-                    .frame(height: note.media != nil ? 210 : 120)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .shadow(color: .black.opacity(note.media != nil ? 0.18 : 0), radius: 4, y: 2)
-            }
-            // One small label saying what kind of note this is (same as the phone's list rows).
-            if let label = note.kindLabel {
-                Text(label).font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color(nsColor: palette.isDark ? palette.pop : palette.color.deep)).lineLimit(1)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                if let icon = note.icon, note.diary == nil { Text(icon) }
-                Text(note.title).font(.system(size: 14, weight: .bold, design: .rounded)).lineLimit(2)
-            }
-            if let media = note.media {
-                if let line = [media.by, media.year].compactMap({ $0 }).joined(separator: " · ").nonEmpty {
-                    Text(line).font(.system(size: 11.5, design: .rounded)).opacity(0.6).lineLimit(1)
-                }
-                if let rating = media.rating, rating > 0 { Stars(rating: rating, size: 10, color: Color(nsColor: palette.pop)) }
-            } else if !note.bodyLines.isEmpty {
-                Text(note.bodyLines).font(.system(size: 11.5, design: note.kind == "chords" ? .monospaced : .rounded))
-                    .opacity(0.7).lineLimit(picture == nil ? 6 : 2)
-            }
-            HStack(spacing: 4) {
-                if let host = note.sourceHost { Text("🌐 " + host).lineLimit(1) }
-                Spacer(minLength: 0)
-                Text(note.updatedAt, style: .date)
-            }
-            .font(.system(size: 10, design: .rounded)).opacity(0.45)
-        }
-        .foregroundStyle(Color(nsColor: palette.ink))
-        .padding(12)
-        .background(cardBackground)
-        .overlay(alignment: .leading) {
-            if palette.theme == .serious { Rectangle().fill(Color(nsColor: palette.line)).frame(width: 3).padding(.vertical, 1) }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: palette.theme == .serious ? 10 : 12, style: .continuous))
-        .overlay(alignment: .top) {
-            if palette.isCute {
-                Rectangle().fill(Color(nsColor: note.color.edge).opacity(0.75)).frame(width: 46, height: 12)
-                    .rotationEffect(.degrees(-3)).offset(y: -5)
-            }
-        }
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .strokeBorder(selected ? libraryHeart : Color.black.opacity(palette.theme == .serious ? 0.08 : 0), lineWidth: selected ? 2 : 1))
-        .rotationEffect(.degrees(palette.isCute ? (Double(abs(note.id.hashValue % 5)) - 2) * 0.5 : 0))
-        .scaleEffect(hovering ? 1.02 : 1)
-        .shadow(color: .black.opacity(hovering ? 0.14 : 0.07), radius: hovering ? 8 : 3, y: 2)
-        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: hovering)
-        .onHover { hovering = $0 }
-    }
-
-    @ViewBuilder private var cardBackground: some View {
-        if palette.theme == .glass {
-            Color(nsColor: palette.isDark ? Palette.jewel(note.color, brightness: 0.26) : note.color.paper).opacity(palette.isDark ? 0.9 : 0.6)
-        } else {
-            Color(nsColor: palette.background)
-        }
-    }
-}
 
 struct Stars: View {
     let rating: Double
@@ -427,6 +410,7 @@ struct LibraryDetail: View {
     let note: Note
     let store: Store
     let actions: LibraryActions
+    var close: () -> Void = {}
 
     private var palette: Palette { Palette(color: note.color) }
 
@@ -499,23 +483,55 @@ struct LibraryDetail: View {
                     .frame(minHeight: 340)
                     .padding(8)
                     .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: palette.theme == .glass ? (palette.isDark ? note.color.night : note.color.paper) : palette.background)))
-                HStack {
-                    Button { actions.open(note.id) } label: { Label("Open as a Sticky", systemImage: "note.text") }
-                    Spacer()
-                    Button(role: .destructive) { actions.delete(note.id) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
-                }
-                .padding(.top, 6)
+                footer
             }
-            .padding(16)
-            .padding(.top, 22)
+            .padding(18)
+            .padding(.top, 26)
+        }
+        .overlay(alignment: .topTrailing) {
+            HStack(spacing: 2) {
+                Menu { NoteMenu(note: note, store: store, actions: actions) } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("More")
+                Button(action: close) { Image(systemName: "xmark").frame(width: 24, height: 24).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).help("Close (esc)")
+            }
+            .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+            .padding(.top, 8).padding(.trailing, 12)
         }
     }
 
-    private var preview: String {
-        note.text.components(separatedBy: "\n").dropFirst(note.media != nil || note.diary != nil ? 1 : 0)
-            .map { InlineImage.parse($0.trimmingCharacters(in: .whitespaces)) != nil ? "🖼" : $0 }
-            .joined(separator: "\n")
-            .replacingOccurrences(of: #"\*\*|__|~~|==|`"#, with: "", options: .regularExpression)
+    /// The note's tags and colour, and the way out to the desktop.
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !note.tags.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(note.tags, id: \.self) { tag in
+                            Text(Tags.label(tag)).font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .padding(.horizontal, 9).padding(.vertical, 4)
+                                .foregroundStyle(Color(nsColor: Tags.hue(tag).text))
+                                .background(Capsule().fill(Color(nsColor: Tags.hue(tag).background).opacity(0.85)))
+                        }
+                    }
+                }
+            }
+            HStack(spacing: 7) {
+                ForEach(NoteColor.allCases) { colour in
+                    let swatch = Palette(color: colour)
+                    Button { actions.setColour(note.id, colour) } label: {
+                        Circle().fill(Color(nsColor: swatch.swatchFill))
+                            .overlay(Circle().strokeBorder(Color(nsColor: swatch.swatchEdge), lineWidth: 1))
+                            .frame(width: 16, height: 16)
+                            .padding(3)
+                            .overlay(Circle().strokeBorder(Color.primary.opacity(note.color == colour ? 0.5 : 0), lineWidth: 1.5))
+                    }
+                    .buttonStyle(.plain).help(colour.label)
+                }
+                Spacer()
+                Button { actions.open(note.id) } label: { Label("Open as a Sticky", systemImage: "note.text") }
+            }
+        }
+        .padding(.top, 4)
     }
 
     /// Under the hero: status, dates, the blurb and the link.
@@ -618,7 +634,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
     let hosting: NSHostingView<LibraryView>
 
     init(app: AppDelegate) {
-        let actions = LibraryActions(
+        var actions = LibraryActions(
             open: { [weak app] id in app?.openNote(id) },
             delete: { [weak app] id in app?.tossNote(id) },
             newNote: { [weak app] in app?.newNote() },
@@ -656,6 +672,31 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
                 }
             }
         )
+        actions.chooseCover = { [weak app] id in
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = [.image]
+            guard let app, panel.runModal() == .OK, let url = panel.url, let image = NSImage(contentsOf: url),
+                  let data = pictureData(from: image), let name = app.store.saveImage(data) else { return }
+            app.store.update(id, touch: true) { note in var media = note.media; media?.cover = name; note.media = media }
+        }
+        actions.setColour = { [weak app] id, colour in app?.setColour(id, colour) }
+        actions.toggleTag = { [weak app] id, tag in app?.tagActions(for: id).toggle(tag) }
+        actions.editTags = { [weak app] in
+            app?.pad.open()
+            app?.pad.model.editingTags = true
+        }
+        actions.export = { [weak app] id, choice in
+            guard let app, let note = app.store.note(id) else { return }
+            switch choice {
+            case .docs:
+                if Exporter.copy([note], store: app.store) { app.toast.show("copied ♡ paste into Google Docs, Pages, Word or Notion") }
+            case .googleDocs: Exporter.sendToGoogleDocs([note], app: app)
+            case .markdown:
+                Exporter.copyMarkdown([note])
+                app.toast.show("copied as markdown")
+            case .file(let format): Exporter.save([note], format: format, app: app)
+            }
+        }
         hosting = NSHostingView(rootView: LibraryView(store: app.store, settings: app.settings, model: model, actions: actions))
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 680),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -663,7 +704,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 640, height: 420)
+        window.minSize = NSSize(width: 720, height: 420)
         window.contentView = hosting
         window.setFrameAutosaveName("PeelLibrary")
         if window.frame.origin == .zero { window.center() }

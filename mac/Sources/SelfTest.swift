@@ -1335,6 +1335,28 @@ final class SelfTest {
                   SpecialLinks.mediaSite("https://www.goodreads.com/book/show/1934.Little_Women") == "goodreads"
                   && SpecialLinks.mediaSite("https://letterboxd.com/film/dune-2021/") == "letterboxd"
                   && SpecialLinks.mediaSite("https://www.imdb.com/title/tt0111161/") == "imdb")
+            print("posters and posts")
+            check("Simkl's poster is found in the page, in its tall size",
+                  Posters.simkl(in: #"<img src="https://simkl.in/posters/74/74415673dcdc9cdd_ca.webp">"#)?.absoluteString == "https://simkl.in/posters/74/74415673dcdc9cdd_m.webp")
+            let shareBanner = NSImage(size: NSSize(width: 1200, height: 630), flipped: false) { r in
+                NSColor.darkGray.setFill(); r.fill()
+                NSColor.systemPink.setFill(); NSRect(x: 780, y: 0, width: 420, height: 630).fill(); return true }
+            let bannerData = pngData(from: shareBanner)!
+            let cut = Posters.cutFromSimklBanner(bannerData)
+            check("a wide share banner counts as a banner, a cover doesn't", Posters.isBanner(bannerData) && !Posters.isBanner(NSSize(width: 340, height: 500)))
+            check("…and the poster can be cut out of Simkl's", cut != nil && !Posters.isBanner(cut!))
+            var pin = Note(text: "Sofa ideas | Pinterest", color: .blush)
+            pin.embed = Embed(kind: "pinterest", url: "https://www.pinterest.com/pin/123456789/")
+            pin.image = store.saveImage(bannerData)
+            pin.saved = true
+            var insta = Note(text: "Ana on Instagram: “sunday light”", color: .sky)
+            insta.source = "https://www.instagram.com/p/C7abc123XYZ/"
+            check("Instagram photos and Pinterest pins are on Videos & Posts, without a ▶",
+                  Shelf.videos.holds(pin) && Shelf.videos.holds(insta) && !pin.playsVideo && !insta.playsVideo)
+            check("their cards drop the site's own words (\(pin.cardTitle) / \(insta.cardTitle))", pin.cardTitle == "Sofa ideas" && insta.cardTitle == "sunday light")
+            store.upsert(pin)
+            // A film whose only cover is a wide banner: it must stay inside its 2:3 tile.
+            store.upsert(Kinds.libraryNote(Media(type: .show, title: "Twenty Five, Twenty One", year: "2022", cover: store.saveImage(bannerData), site: "simkl")))
             print("recipes (any language, like the phone)")
             let german = Recipes.process(title: "Pfannkuchen", "Für 4 Personen\nZutaten:\n200 g Mehl\n2 Eier\n300 ml Milch\n1 Prise Salz\nZubereitung:\nAlles verrühren und 10 Minuten ruhen lassen.\nIn der Pfanne goldbraun backen.")
             check("a German recipe gets German headings (\(german.components(separatedBy: "\n").prefix(3).joined(separator: " / ")))",
@@ -1366,6 +1388,17 @@ final class SelfTest {
                 detail.frame = NSRect(x: 0, y: 0, width: 300, height: 560)
                 snapshot(detail, "49b-library-detail", background: .white)
             }
+            app.library.model.shelf = .screen
+            app.library.model.selected = nil
+        }
+
+        steps.append { [self] in
+            snapshot(app.library.hosting, "55-library-screen", background: NSColor(white: 0.97, alpha: 1))
+            app.library.model.shelf = .videos
+        }
+
+        steps.append { [self] in
+            snapshot(app.library.hosting, "56-library-posts", background: NSColor(white: 0.97, alpha: 1))
             app.library.model.shelf = .diary
             app.library.model.selected = store.notes.first { $0.kind == "diary" }?.id
         }

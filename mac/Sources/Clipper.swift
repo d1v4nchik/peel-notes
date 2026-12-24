@@ -113,7 +113,7 @@ final class Clipper {
         note.saved = page != nil || screenshot
         let controller = app.addNote(note, size: size, focus: false)
         if let video, !Stealth { Clipper.fetchThumbnail(video) { [weak controller] png in controller?.setVideoThumbnail(png) } }
-        else if let link = page?.url, note.embed?.playerURL != nil, picture == nil, !Stealth {
+        else if let link = page?.url, note.embed != nil, embedKind != "substack", picture == nil, !Stealth {
             Clipper.fetchPreview(link) { [weak controller] png in controller?.setVideoThumbnail(png) }
         }
         if !pending.isEmpty {

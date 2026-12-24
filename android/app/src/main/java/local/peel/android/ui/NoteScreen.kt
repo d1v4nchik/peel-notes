@@ -13,6 +13,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -377,6 +378,31 @@ fun NoteImage(file: File, modifier: Modifier = Modifier, maxHeight: Int = 320) {
             .heightIn(max = maxHeight.dp)
             .clip(RoundedCornerShape(14.dp)),
     )
+}
+
+/** A card's picture, filling exactly the shape it's given (so nothing jumps when it loads). */
+@Composable
+fun CardImage(file: File, aspect: Float) {
+    val key = file.path + "@700"
+    val bitmap by androidx.compose.runtime.produceState(noteImages.get(key), key) {
+        var tries = 0
+        while (value == null && tries++ < 40) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                if (file.length() == 0L) return@withContext null
+                runCatching {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(file.path, bounds)
+                    var sample = 1
+                    while (bounds.outWidth / (sample * 2) >= 700) sample *= 2
+                    BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+                }.getOrNull()?.also { noteImages.put(key, it) }
+            }
+            if (value == null) delay(3_000)
+        }
+    }
+    Box(Modifier.fillMaxWidth().aspectRatio(aspect)) {
+        bitmap?.let { Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
+    }
 }
 
 /** Forget a picture we decoded (when the file under that name changes, e.g. a sync brought a new one). */

@@ -44,6 +44,9 @@ data class Embed(
         else -> false
     }
 
+    /** A post or video from Instagram, Pinterest, X, TikTok or YouTube (not an essay). */
+    val isPost: Boolean get() = kind != Kind.SUBSTACK && kind != Kind.VIDEO
+
     /** True for YouTube Shorts, reels and TikToks: tall videos. */
     val tall: Boolean get() = kind == Kind.TIKTOK || kind == Kind.INSTAGRAM || kind == Kind.X || url?.contains("/shorts/") == true
 

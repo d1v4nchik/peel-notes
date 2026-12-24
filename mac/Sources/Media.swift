@@ -115,12 +115,12 @@ struct EmbedCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ZStack {
+            Color.clear.aspectRatio(aspect, contentMode: .fit).overlay { ZStack {
                 if playing {
                     VideoPlayerView(note: note, store: store)
                 } else {
                     Group {
-                        if let still = note.image { AsyncPicture(store: store, name: still, contentMode: .fill) }
+                        if let still = note.image { AsyncPicture(store: store, name: still, contentMode: .fill).allowsHitTesting(false) }
                         else { Color.black.opacity(0.85) }
                     }
                     if note.playsVideo { Button {
@@ -135,8 +135,7 @@ struct EmbedCard: View {
                     .buttonStyle(.plain)
                     .help("Play here") }
                 }
-            }
-            .aspectRatio(aspect, contentMode: .fit)
+            } }
             .frame(maxWidth: tall ? 300 : .infinity)
             .frame(maxWidth: .infinity)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -231,60 +230,59 @@ struct CoverPlaceholder: View {
 }
 
 /// A cover at 2:3 — or, with no cover (or one that can't be read), the designed placeholder; never a blank box.
+/// A picture that isn't poster-shaped is shown whole over a soft blur of itself instead of being cropped to bits.
 struct CoverArt: View {
     let note: Note
     let media: Media
     let store: Store
-    var cornerRadius: CGFloat = 12
+    var cornerRadius: CGFloat = 10
 
     var body: some View {
-        ZStack {
-            if let cover = media.cover {
-                AsyncPicture(store: store, name: cover, contentMode: .fill) { CoverPlaceholder(note: note, media: media) }
-            } else {
-                CoverPlaceholder(note: note, media: media)
+        Color.clear
+            .aspectRatio(2.0 / 3, contentMode: .fit)
+            .overlay {
+                if let cover = media.cover {
+                    if let size = store.pictureSize(cover), Posters.isBanner(size) {
+                        CardPicture(store: store, name: cover).blur(radius: 18).scaleEffect(1.2)
+                        CardPicture(store: store, name: cover, contentMode: .fit)
+                    } else {
+                        CardPicture(store: store, name: cover) { CoverPlaceholder(note: note, media: media) }
+                    }
+                } else {
+                    CoverPlaceholder(note: note, media: media)
+                }
             }
-        }
-        .aspectRatio(2.0 / 3, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+            .contentShape(Rectangle())
     }
 }
 
-/// One cover in the Books / Movies & Shows gallery.
+/// One cover in the Books / Movies & Shows gallery. The section says which shelf it's on, so nothing covers the art.
 struct CoverTile: View {
     let note: Note
     let media: Media
     let store: Store
+    let actions: LibraryActions
     let selected: Bool
     @State private var hovering = false
 
     var body: some View {
         let palette = Palette(color: note.color)
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 3) {
             CoverArt(note: note, media: media, store: store)
-                .shadow(color: .black.opacity(hovering ? 0.28 : 0.16), radius: hovering ? 12 : 6, y: hovering ? 8 : 4)
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(selected ? Color(nsColor: NoteColor.heart) : .clear, lineWidth: 2))
-                .overlay(alignment: .topLeading) {
-                    Text(Media.shortLabel(media.status, for: media.type))
-                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                        .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .padding(7)
-                }
-                .scaleEffect(hovering ? 1.03 : 1)
-                .offset(y: hovering ? -3 : 0)
-            Text(media.title).font(.system(size: 12.5, weight: .bold, design: .rounded)).lineLimit(2)
-                .padding(.top, 4)
+                .modifier(CardFrame(radius: 10, selected: selected, hovering: hovering))
+                .overlay(alignment: .topTrailing) { CardMenuButton(note: note, store: store, actions: actions, visible: hovering) }
+                .padding(.bottom, 7)
+            Text(media.title).font(.system(size: 12.5, weight: .semibold, design: .rounded)).lineLimit(2)
             if let line = [media.by, media.year].compactMap({ $0 }).joined(separator: " · ").nonEmpty {
                 Text(line).font(.system(size: 11, design: .rounded)).foregroundStyle(.secondary).lineLimit(1)
             }
             if let rating = media.rating, rating > 0 {
-                Stars(rating: rating, size: 9, color: Color(nsColor: palette.isDark ? palette.pop : note.color.deep))
+                Stars(rating: rating, size: 9, color: Color(nsColor: palette.isDark ? palette.pop : note.color.deep)).padding(.top, 2)
             }
         }
-        .animation(.spring(response: 0.28, dampingFraction: 0.72), value: hovering)
+        .animation(.spring(response: 0.3, dampingFraction: 0.78), value: hovering)
         .onHover { hovering = $0 }
         .contentShape(Rectangle())
     }

@@ -63,6 +63,8 @@ struct PadActions {
     var togglePin: (UUID) -> Void
     var library: () -> Void
     var setIcon: (UUID, String?) -> Void
+    var setColour: (UUID, NoteColor) -> Void
+    var toggleTag: (UUID, String) -> Void
     var screenshot: () -> Void
     var clipPage: () -> Void
     var fromClipboard: () -> Void
@@ -153,6 +155,8 @@ private struct NoteRow: View {
     let onDelete: () -> Void
     let onTogglePin: () -> Void
     let onSetIcon: (String?) -> Void
+    let onSetColour: (UUID, NoteColor) -> Void
+    let onToggleTag: (UUID, String) -> Void
     @State private var hovering = false
     @State private var choosingIcon = false
     @State private var iconHover = false
@@ -286,9 +290,22 @@ private struct NoteRow: View {
         .onHover { hovering = $0 }
         .help(note.isOpen ? "On screen — click to bring it to the front" : "Open as a sticky")
         .contextMenu {
-            Button("Open", action: onOpen)
-            Button(note.isOpen && note.pinned ? "Stop Keeping on Top" : "Open and Keep on Top", action: onTogglePin)
-            Button("Delete", role: .destructive, action: onDelete)
+            // The same menu as in the library, minus what only makes sense there.
+            Group {
+                Button(action: onOpen) { Label("Open as a Sticky", systemImage: "note.text") }
+                Button(action: onTogglePin) {
+                    Label(note.isOpen && note.pinned ? "Stop Keeping on Top" : "Keep on Top", systemImage: note.isOpen && note.pinned ? "pin.slash" : "pin")
+                }
+                if let link = note.webLink {
+                    Button { NSWorkspace.shared.open(link) } label: { Label("Open in \(note.webSiteName)", systemImage: "safari") }
+                }
+                Divider()
+                NoteColourPicker(note: note, setColour: onSetColour)
+                NoteTagsMenu(note: note, toggleTag: onToggleTag)
+                Divider()
+                Button(role: .destructive, action: onDelete) { Label("Delete", systemImage: "trash") }
+            }
+            .labelStyle(.titleAndIcon)
         }
     }
 }
@@ -410,7 +427,9 @@ struct PadView: View {
                 },
                 onDelete: { actions.delete(note.id) },
                 onTogglePin: { actions.togglePin(note.id) },
-                onSetIcon: { actions.setIcon(note.id, $0) })
+                onSetIcon: { actions.setIcon(note.id, $0) },
+                onSetColour: actions.setColour,
+                onToggleTag: actions.toggleTag)
     }
 
     /// The notes ticked while choosing, in the order they're listed.
@@ -782,6 +801,8 @@ final class PadController: NSObject, NSWindowDelegate {
             setIcon: { [weak self] id, icon in
                 self?.app.store.update(id) { $0.icon = icon }
             },
+            setColour: { [weak self] id, colour in self?.app.setColour(id, colour) },
+            toggleTag: { [weak self] id, tag in self?.app.tagActions(for: id).toggle(tag) },
             screenshot: { [weak self] in
                 self?.close()
                 self?.app.clipper.screenshot()

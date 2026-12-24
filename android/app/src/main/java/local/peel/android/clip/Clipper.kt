@@ -263,11 +263,11 @@ class Clipper(private val context: Context) {
     internal fun oembed(url: String): JsonObject = Json.parseToJsonElement(fetch(url).html) as JsonObject
 
     /** Saves a picture from the web into Peel's pictures folder (as JPEG). */
-    internal fun downloadImage(url: String): String? = runCatching {
+    internal fun downloadImage(url: String, change: (Bitmap) -> Bitmap = { it }): String? = runCatching {
         val c = open(url, BROWSER)
         val bytes = c.inputStream.use { it.readUpTo(15_000_000) }
         val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
-        saveBitmap(bitmap)
+        saveBitmap(change(bitmap))
     }.getOrNull()
 
     internal fun saveBitmap(bitmap: Bitmap): String {

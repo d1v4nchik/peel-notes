@@ -451,6 +451,10 @@ final class PatternView: NSView {
 }
 
 final class HoverView: NSView {
+    /// Right-click anywhere on a note that isn't its writing or its picture.
+    var menuProvider: (() -> NSMenu?)?
+    override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() }
+
     var onHover: ((Bool) -> Void)?
     var onPictureDrop: ((Data) -> Void)?
 
@@ -1599,6 +1603,7 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
         textView.registerForDraggedTypes([.tiff, .png, .fileURL])
         root.registerForDraggedTypes([.tiff, .png, .fileURL])
         textView.onPictureDrop = { [weak self] png, index in self?.placePicture(png, at: index) }
+        root.menuProvider = { [weak self] in self?.noteMenu() }
         root.onPictureDrop = { [weak self] png in self?.placePicture(png, at: nil) }
         textView.menuProvider = { [weak self] standard, event in self?.contextMenu(standard, event: event) }
         textView.onCopy = { [weak self] range in self?.copySelection(range, to: .general) ?? false }
@@ -3235,6 +3240,54 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
         return menu
     }
 
+    private func shareMenuItem() -> NSMenuItem {
+        let share = NSMenu()
+        share.autoenablesItems = false
+        for item in Exporter.menu(for: { [weak self] in self.flatMap { $0.store.note($0.id) }.map { [$0] } ?? [] }, app: app) {
+            share.addItem(item)
+        }
+        let item = NSMenuItem(title: "Share & Export", action: nil, keyEquivalent: "")
+        item.image = symbol("square.and.arrow.up", size: 12, weight: .regular)
+        item.submenu = share
+        return item
+    }
+
+    private func colorMenuItem() -> NSMenuItem {
+        let colors = NSMenu()
+        for color in NoteColor.allCases {
+            colors.addItem(ActionItem(color.label, checked: color == store.note(id)?.color, image: swatch(color)) { [weak self] in
+                self?.setColor(color)
+            })
+        }
+        let item = NSMenuItem(title: "Colour", action: nil, keyEquivalent: "")
+        item.image = symbol("paintpalette", size: 12, weight: .regular)
+        item.submenu = colors
+        return item
+    }
+
+    /// Right-click on the note itself (its top strip, bottom strip or edges): things you do to a whole note.
+    private func noteMenu() -> NSMenu? {
+        guard let note = store.note(id) else { return nil }
+        func icon(_ name: String) -> NSImage? { symbol(name, size: 12, weight: .regular) }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(ActionItem("Keep on Top", checked: note.pinned, image: icon("pin")) { [weak self] in self?.togglePin() })
+        menu.addItem(ActionItem(isCollapsed ? "Unfold" : "Fold", image: icon(isCollapsed ? "chevron.down" : "chevron.up")) { [weak self] in self?.toggleCollapsed() })
+        if !note.saved { menu.addItem(ActionItem("Save", image: icon("heart")) { [weak self] in self?.saveNote() }) }
+        menu.addItem(.separator())
+        menu.addItem(colorMenuItem())
+        menu.addItem(ActionItem("Tags…", image: icon("tag")) { [weak self] in
+            guard let self else { return }
+            TagPopover.show(for: self.id, app: self.app, relativeTo: self.tagButton.bounds, of: self.tagButton, appearance: self.palette.appearance)
+        })
+        menu.addItem(shareMenuItem())
+        menu.addItem(.separator())
+        // Closing an unsaved note tosses it, so only saved ones can be put away.
+        if note.saved { menu.addItem(ActionItem("Put Away", image: icon("tray.and.arrow.down")) { [weak self] in self?.closeNote() }) }
+        menu.addItem(ActionItem("Delete", image: icon("trash")) { [weak self] in self?.tossNote() })
+        return menu
+    }
+
     private func contextMenu(_ standard: NSMenu?, event: NSEvent) -> NSMenu {
         if let hit = textView.imageHit(at: textView.convert(event.locationInWindow, from: nil)) {
             textView.setActiveImage(hit.line.location)
@@ -3243,8 +3296,11 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
         let menu = NSMenu()
         menu.autoenablesItems = false
         let hasSelection = textView.selectedRange().length > 0
-        menu.addItem(ActionItem("Cut", enabled: hasSelection) { [weak self] in self?.textView.cut(nil) })
-        menu.addItem(ActionItem("Copy", enabled: hasSelection) { [weak self] in self?.textView.copy(nil) })
+        // Only what applies: words picked out get Cut, Copy and Highlight; a bare cursor gets Insert and Layout.
+        if hasSelection {
+            menu.addItem(ActionItem("Cut") { [weak self] in self?.textView.cut(nil) })
+            menu.addItem(ActionItem("Copy") { [weak self] in self?.textView.copy(nil) })
+        }
         menu.addItem(ActionItem("Paste") { [weak self] in
             guard let self else { return }
             if !self.smartPaste() { self.textView.paste(nil) }
@@ -3265,8 +3321,8 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
         pens.autoenablesItems = false
         highlightItems().forEach { pens.addItem($0) }
         let pensItem = NSMenuItem(title: "Highlight", action: nil, keyEquivalent: "")
+        pensItem.image = symbol("highlighter", size: 12, weight: .regular)
         pensItem.submenu = pens
-        format.addItem(pensItem)
         format.addItem(ActionItem("Code") { [weak self] in self?.edit { $0.toggleInline("`") } })
         format.addItem(.separator())
         format.addItem(ActionItem("Clear Formatting") { [weak self] in self?.edit { $0.clearFormatting() } })
@@ -3274,6 +3330,8 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
         formatItem.image = symbol("bold.italic.underline", size: 12, weight: .regular)
         formatItem.submenu = format
         menu.addItem(formatItem)
+        // One level of submenus at most, so Highlight sits next to Format instead of inside it.
+        if hasSelection || InlineStyle.highlight.run(in: textView.string, around: textView.selectedRange()) != nil { menu.addItem(pensItem) }
 
         let paragraph = NSMenu()
         paragraph.addItem(ActionItem("Heading") { [weak self] in self?.edit { $0.setBlock(.heading) } })
@@ -3289,12 +3347,13 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
         paragraphItem.submenu = paragraph
         menu.addItem(paragraphItem)
 
-        menu.addItem(layoutMenuItem())
-
-        let insertItem = NSMenuItem(title: "Insert", action: nil, keyEquivalent: "")
-        insertItem.image = symbol("plus.square", size: 12, weight: .regular)
-        insertItem.submenu = insertMenu()
-        menu.addItem(insertItem)
+        if !hasSelection {
+            menu.addItem(layoutMenuItem())
+            let insertItem = NSMenuItem(title: "Insert", action: nil, keyEquivalent: "")
+            insertItem.image = symbol("plus.square", size: 12, weight: .regular)
+            insertItem.submenu = insertMenu()
+            menu.addItem(insertItem)
+        }
         menu.addItem(.separator())
 
         menu.addItem(ActionItem("Tags…", image: symbol("tag", size: 12, weight: .regular)) { [weak self] in
@@ -3302,25 +3361,8 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
             TagPopover.show(for: self.id, app: self.app, relativeTo: self.tagButton.bounds, of: self.tagButton,
                             appearance: self.palette.appearance)
         })
-        let share = NSMenu()
-        share.autoenablesItems = false
-        for item in Exporter.menu(for: { [weak self] in self.flatMap { $0.store.note($0.id) }.map { [$0] } ?? [] }, app: app) {
-            share.addItem(item)
-        }
-        let shareItem = NSMenuItem(title: "Share & Export", action: nil, keyEquivalent: "")
-        shareItem.image = symbol("square.and.arrow.up", size: 12, weight: .regular)
-        shareItem.submenu = share
-        menu.addItem(shareItem)
-        let colors = NSMenu()
-        for color in NoteColor.allCases {
-            colors.addItem(ActionItem(color.label, checked: color == store.note(id)?.color, image: swatch(color)) { [weak self] in
-                self?.setColor(color)
-            })
-        }
-        let colorItem = NSMenuItem(title: "Colour", action: nil, keyEquivalent: "")
-        colorItem.image = symbol("paintpalette", size: 12, weight: .regular)
-        colorItem.submenu = colors
-        menu.addItem(colorItem)
+        menu.addItem(shareMenuItem())
+        menu.addItem(colorMenuItem())
 
         if let spelling = standard?.items.first(where: { $0.title.hasPrefix("Spelling") }) {
             standard?.removeItem(spelling)

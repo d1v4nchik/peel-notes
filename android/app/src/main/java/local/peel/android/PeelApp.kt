@@ -50,6 +50,8 @@ class PeelApp : Application() {
             }
         })
         SyncWorker.schedule(this)
+        // Wide share banners saved as covers are swapped for the real poster.
+        scope.launch { runCatching { local.peel.android.clip.CoverRepair.run(this@PeelApp) } }
         // After an update the widgets redraw with the new version.
         scope.launch { Widgets.refreshAll(this@PeelApp) }
     }

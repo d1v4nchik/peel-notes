@@ -53,6 +53,8 @@ import local.peel.android.data.Store
 import local.peel.android.model.Markup
 import local.peel.android.model.Note
 import local.peel.android.model.media
+import local.peel.android.model.moveTo
+import local.peel.android.model.withMedia
 import local.peel.android.model.diary
 import local.peel.android.model.kind
 import local.peel.android.model.icon
@@ -91,6 +93,8 @@ fun NotesScreen(
     var query by remember { mutableStateOf("") }
     var tag by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
+    /** The note just tossed from its menu, while it can still be brought back. */
+    var tossed by remember { mutableStateOf<String?>(null) }
     var shelf by remember { mutableStateOf(Shelf.ALL) }
     var mediaSheet by remember { mutableStateOf<Media.Type?>(null) }
     val statuses = Prefs.statusesFor(shelf).value
@@ -259,7 +263,7 @@ fun NotesScreen(
                     }
                 }
                 items(section.notes, key = { it.id }, contentType = { "note" }) { note ->
-                    Box(Modifier.animateItem()) { NoteCard(store, note) { onOpen(note.id) } }
+                    Box(Modifier.animateItem()) { NoteCard(store, note, onToss = { store.toss(note.id); tossed = note.title }) { onOpen(note.id) } }
                 }
             }
         }
@@ -302,6 +306,19 @@ fun NotesScreen(
             ) {
                 val turn by animateFloatAsState(if (picking) 45f else 0f, spring(dampingRatio = 0.5f), label = "fab")
                 Icon(Icons.Rounded.Add, "New note", tint = if (LocalLook.current.dark) Night.base else Color.White, modifier = Modifier.size(28.dp).graphicsLayer { rotationZ = turn })
+            }
+        }
+        tossed?.let { title ->
+            androidx.compose.runtime.LaunchedEffect(title) { kotlinx.coroutines.delay(5_000); tossed = null }
+            Row(
+                Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 20.dp, end = 96.dp, bottom = 26.dp)
+                    .shadow(8.dp, RoundedCornerShape(50)).clip(RoundedCornerShape(50)).background(CreamSolid).glassEdge(RoundedCornerShape(50))
+                    .padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Tossed “$title”", style = PeelType.small.copy(color = Ink), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text("Undo", style = PeelType.small.copy(fontWeight = FontWeight.Bold, color = NoteColor.Heart),
+                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable { store.restoreLastTossed(); tossed = null }.padding(horizontal = 12.dp, vertical = 8.dp))
             }
         }
         mediaSheet?.let { start ->
@@ -457,9 +474,108 @@ fun SyncPill(status: SyncStatus, onClick: () -> Unit) {
     }
 }
 
+/** Width ÷ height of a picture, from its header only; remembered, because cards ask again as you scroll. */
+private val aspects = java.util.concurrent.ConcurrentHashMap<String, Float>()
+private fun aspectOf(file: java.io.File): Float = aspects[file.path] ?: run {
+    val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeFile(file.path, o)
+    if (o.outWidth <= 0 || o.outHeight <= 0) return 0.8f
+    (o.outWidth.toFloat() / o.outHeight).coerceIn(0.5f, 2f).also { aspects[file.path] = it }
+}
+
+/**
+ * Covers, posts, pins and photos: the picture is the card, whole and at its own shape, with its words quietly
+ * underneath. Null for notes you wrote, which stay little sheets of their colour.
+ */
+private fun pictureOf(note: Note): String? {
+    note.media?.let { return it.cover }
+    val picture = note.image ?: note.embed?.images?.firstOrNull() ?: return null
+    if (note.kind != null || Recipes.isRecipe(note) || note.checkboxCount.second > 0 || note.embed?.kind == local.peel.android.model.Embed.Kind.SUBSTACK) return null
+    return picture.takeIf { note.embed?.isPost == true || note.snippet.length < 160 }
+}
+
+@Composable
+fun NoteCard(store: Store, note: Note, onToss: (() -> Unit)? = null, onClick: () -> Unit) {
+    var menu by remember(note.id) { mutableStateOf(false) }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    // No menu where you're only choosing a note (the widget).
+    val hold = { if (onToss != null) { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true } }
+    Box {
+        val picture = pictureOf(note)
+        if (picture != null) PictureCard(store, note, picture, hold, onClick) else WrittenCard(store, note, hold, onClick)
+        if (onToss != null) CardMenu(store, note, menu, onClick, onToss) { menu = false }
+    }
+}
+
+/** Hold a card: the few things you do most, only the ones that fit this note, with Toss at the end. */
+@Composable
+private fun CardMenu(store: Store, note: Note, open: Boolean, onOpen: () -> Unit, onToss: () -> Unit, onClose: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val media = note.media
+    val link = note.embed?.url ?: media?.link ?: note.source
+    androidx.compose.material3.DropdownMenu(open, onClose, shape = RoundedCornerShape(18.dp), containerColor = CreamSolid) {
+        @Composable
+        fun item(label: String, tint: Color = Ink, action: () -> Unit) = androidx.compose.material3.DropdownMenuItem(
+            text = { Text(label, style = PeelType.body.copy(color = tint)) }, onClick = { onClose(); action() },
+        )
+        item("Open", action = onOpen)
+        if (link != null) item("Open in ${note.embed?.kind?.label ?: media?.siteLabel ?: "browser"}") {
+            runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link))) }
+        }
+        if (link != null) item("Share link") {
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, link)
+            context.startActivity(android.content.Intent.createChooser(send, null))
+        }
+        androidx.compose.material3.HorizontalDivider(color = Ink.copy(alpha = 0.08f))
+        if (media != null) Media.Status.entries.filter { it != media.status }.forEach { status ->
+            item("Move to ${media.statusLabel(status)}") { store.update(note.id) { it.withMedia(media.moveTo(status)) } }
+        }
+        item(if (note.isOpen) "Take off the Mac's desktop" else "Stick on the Mac's desktop") { store.update(note.id) { it.withOpen(!it.isOpen) } }
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            NoteColor.entries.forEach { c -> ColorDot(c, c == note.color, 26.dp) { onClose(); store.update(note.id) { it.withColor(c) } } }
+        }
+        androidx.compose.material3.HorizontalDivider(color = Ink.copy(alpha = 0.08f))
+        item("Toss", NoteColor.Heart, onToss)
+    }
+}
+
+@Composable
+private fun PictureCard(store: Store, note: Note, picture: String, onHold: () -> Unit, onClick: () -> Unit) {
+    val media = note.media
+    val file = store.imageFile(picture)
+    val shape = RoundedCornerShape(if (media != null) 12.dp else 16.dp)
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, spring(dampingRatio = 0.6f, stiffness = 600f), label = "press")
+    val photos = (listOfNotNull(note.image) + note.embed?.images.orEmpty()).distinct().size
+    Column(Modifier.graphicsLayer { scaleX = scale; scaleY = scale }) {
+        Box(
+            Modifier.fillMaxWidth().shadow(3.dp, shape).clip(shape).background(note.color.paperC)
+                .combinedClickable(interaction, androidx.compose.material3.ripple(), onLongClick = onHold, onClick = onClick),
+        ) {
+            CardImage(file, if (media != null) 2f / 3 else aspectOf(file))
+            val badge = Modifier.align(Alignment.BottomStart).padding(8.dp)
+            if (note.embed?.isVideoIn(note) == true) Box(
+                badge.size(28.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Rounded.PlayArrow, "Video", tint = Color.White, modifier = Modifier.size(18.dp)) }
+            else if (media == null && photos > 1) Text(
+                "$photos photos", style = PeelType.small.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White),
+                modifier = badge.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+        val title = media?.title ?: note.title.takeIf { note.text.isNotBlank() }
+        val under = if (media != null) listOfNotNull(media.by, media.year).joinToString(" · ") else note.embed?.kind?.label ?: note.sourceHost.orEmpty()
+        Column(Modifier.padding(start = 4.dp, end = 4.dp, top = 7.dp, bottom = 4.dp)) {
+            title?.let { Text(it, style = PeelType.small.copy(fontWeight = FontWeight.SemiBold, color = Ink), maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            if (under.isNotBlank()) Text(under, style = PeelType.small.copy(fontSize = 11.5.sp, color = Ink.copy(alpha = 0.45f)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            media?.rating?.let { StarRating(it, note.color.popC, 14.dp) }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun NoteCard(store: Store, note: Note, onClick: () -> Unit) {
+private fun WrittenCard(store: Store, note: Note, onHold: () -> Unit, onClick: () -> Unit) {
     val look = LocalLook.current
     val color = note.color
     val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
@@ -486,7 +602,7 @@ fun NoteCard(store: Store, note: Note, onClick: () -> Unit) {
                     )
                 }
                 .glassEdge(shape)
-                .clickable(interaction, androidx.compose.material3.ripple(), onClick = onClick),
+                .combinedClickable(interaction, androidx.compose.material3.ripple(), onLongClick = onHold, onClick = onClick),
         ) {
             Column(
                 Modifier.padding(start = 13.dp, end = 13.dp, top = if (look.cute) 16.dp else 12.dp, bottom = 11.dp),

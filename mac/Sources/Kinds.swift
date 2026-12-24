@@ -63,7 +63,7 @@ struct Media: Equatable {
 
     var siteLabel: String? {
         ["goodreads": "Goodreads", "fable": "Fable", "letterboxd": "Letterboxd", "imdb": "IMDb", "trakt": "Trakt",
-         "simkl": "Simkl", "openlibrary": "Open Library", "itunes": "Apple TV"][site ?? ""]
+         "simkl": "Simkl", "openlibrary": "Open Library", "itunes": "Apple TV", "tvmaze": "TVmaze"][site ?? ""]
     }
 
     /// Changing the status stamps the start and finish dates, like a reading log.
@@ -234,7 +234,7 @@ enum Shelf: String, CaseIterable, Identifiable {
     }
     var symbol: String {
         ["all": "note.text", "recipes": "fork.knife", "books": "books.vertical", "screen": "film", "bucket": "star.circle",
-         "diary": "book.closed", "chords": "guitars", "videos": "play.rectangle"][rawValue]!
+         "diary": "book.closed", "chords": "guitars", "videos": "photo.on.rectangle"][rawValue]!
     }
     func holds(_ note: Note) -> Bool {
         switch self {
@@ -246,8 +246,8 @@ enum Shelf: String, CaseIterable, Identifiable {
         case .bucket: return note.kind == "bucket" || note.text.contains("☐") || note.text.contains("☑")
         case .diary: return note.kind == "diary"
         case .chords: return note.kind == "chords"
-        // Real videos only (photo posts are pictures).
-        case .videos: return note.playsVideo
+        // Videos, and photo posts and pins too (only the videos get a ▶).
+        case .videos: return note.playsVideo || note.isPost
         }
     }
 }
@@ -294,6 +294,19 @@ enum MediaSearch {
                                 pages: d["number_of_pages_median"] as? Int, workKey: key)
             }
         }
+        if type == .show, let url = URL(string: "https://api.tvmaze.com/search/shows?q=\(term)"), let data = await get(url),
+           let found = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]], !found.isEmpty {
+            return found.compactMap { $0["show"] as? [String: Any] }.compactMap { show in
+                guard let title = show["name"] as? String else { return nil }
+                let image = show["image"] as? [String: Any]
+                let summary = (show["summary"] as? String)?.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+                return MediaHit(type: .show, title: title, year: (show["premiered"] as? String).map { String($0.prefix(4)) },
+                                coverURL: (image?["original"] as? String).flatMap(URL.init(string:)), link: show["url"] as? String, site: "tvmaze",
+                                genres: show["genres"] as? [String] ?? [], runtime: show["averageRuntime"] as? Int,
+                                summary: summary.map(SpecialLinks.decode))
+            }
+        }
+        // Films (and shows, if TVmaze can't be reached): Apple's catalogue.
         let (media, entity) = type == .movie ? ("movie", "movie") : ("tvShow", "tvSeason")
         guard let url = URL(string: "https://itunes.apple.com/search?limit=25&media=\(media)&entity=\(entity)&term=\(term)"),
               let data = await get(url),
@@ -455,13 +468,11 @@ enum SpecialLinks {
             year = title[r].range(of: #"\d{4}"#, options: .regularExpression).map { String(title[r][$0]) }
             title = String(title[..<r.lowerBound])
         }
-        var cover: String?
-        if let image = meta(html, "og:image"), let imageURL = URL(string: image, relativeTo: url),
-           let data = try? await URLSession.shared.data(from: imageURL).0, let png = pictureData(downloaded: data) {
-            cover = await MainActor.run { store.saveImage(png) }
-        }
-        let media = Media(type: type, title: title, by: by, year: year, cover: cover, link: link, site: site,
+        var media = Media(type: type, title: title, by: by, year: year, link: link, site: site,
                           summary: description.map { String($0.prefix(1200)) })
+        if let picture = await Posters.best(for: media, page: html, base: url) {
+            media.cover = await MainActor.run { store.saveImage(picture) }
+        }
         var note = Kinds.libraryNote(media)
         note.source = link
         return note
@@ -518,52 +529,48 @@ extension String {
 
 // MARK: - Covers that went missing
 
-/// Book and film notes whose cover is missing (never downloaded, deleted by an old clean-up, or unreadable)
-/// get one fetched in the background: the page's own preview picture first (IMDb, Goodreads, Letterboxd…),
-/// then Open Library (books) or Apple's catalogue (films and shows). Each note is tried once per launch.
+/// Book and film notes whose cover is missing (never downloaded, deleted by an old clean-up, or unreadable) or is a
+/// wide share banner get a proper one in the background. Photo posts and pins saved without their picture get that
+/// too. Each note is tried once per launch.
 enum CoverRepair {
     @MainActor private static var tried = Set<UUID>()
 
     @MainActor static func run(_ store: Store) {
-        for note in store.notes {
-            guard let media = note.media, !tried.contains(note.id),
-                  media.cover.flatMap({ store.pictureSize($0) }) == nil else { continue }
-            tried.insert(note.id)
+        for note in store.notes where !tried.contains(note.id) {
             let id = note.id
-            Task.detached(priority: .utility) {
-                guard let jpeg = await cover(for: media) else { return }
-                await MainActor.run {
-                    guard let name = store.saveImage(jpeg) else { return }
-                    store.update(id, touch: true) { n in var m = n.media; m?.cover = name; n.media = m }
+            if let media = note.media {
+                let size = media.cover.flatMap { store.pictureSize($0) }
+                if let size, !Posters.isBanner(size) { continue }
+                tried.insert(id)
+                Task.detached(priority: .utility) {
+                    // A banner is only worth replacing with a real cover.
+                    guard let picture = await cover(for: media), size == nil || !Posters.isBanner(picture) else { return }
+                    await MainActor.run {
+                        guard let name = store.saveImage(picture) else { return }
+                        store.update(id, touch: true) { n in var m = n.media; m?.cover = name; n.media = m }
+                        store.pictureArrived(name)
+                    }
+                }
+            } else if note.isPost, note.image == nil, note.embed?.images.isEmpty ?? true, let link = note.webLink?.absoluteString {
+                tried.insert(id)
+                Clipper.fetchPreview(link) { picture in
+                    guard store.note(id)?.image == nil, let name = store.saveImage(picture) else { return }
+                    store.update(id, touch: true) { $0.image = name }
                     store.pictureArrived(name)
                 }
             }
         }
     }
 
-    private static func download(_ url: URL) async -> Data? {
-        var request = URLRequest(url: url, timeoutInterval: 15)
-        request.setValue("Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15", forHTTPHeaderField: "User-Agent")
-        guard let data = try? await URLSession.shared.data(for: request).0 else { return nil }
-        return pictureData(downloaded: data)
-    }
-
     static func cover(for media: Media) async -> Data? {
-        // 1. The page it came from.
-        if let link = media.link, let url = URL(string: link), !link.contains("itunes.apple.com") {
-            var html = await SpecialLinks.fetch(url, agent: "facebookexternalhit/1.1")
+        var html: String?
+        let url = media.link.flatMap { $0.contains("itunes.apple.com") ? nil : URL(string: $0) }
+        if let url {
+            html = await SpecialLinks.fetch(url, agent: "facebookexternalhit/1.1")
             if html.flatMap({ SpecialLinks.meta($0, "og:image") }) == nil {
                 html = await SpecialLinks.fetch(url, agent: "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15")
             }
-            if let html, let image = SpecialLinks.meta(html, "og:image"), let imageURL = URL(string: image, relativeTo: url),
-               let data = await download(imageURL) { return data }
         }
-        // 2. The catalogues: same title (and year, if we know it).
-        let hits = await MediaSearch.search(media.type, media.title).filter { $0.coverURL != nil }
-        func same(_ a: String) -> String { a.lowercased().filter { $0.isLetter || $0.isNumber } }
-        let best = hits.first { same($0.title) == same(media.title) && (media.year == nil || $0.year == media.year) }
-            ?? hits.first { same($0.title) == same(media.title) }
-        if let url = best?.coverURL, let data = await download(url) { return data }
-        return nil
+        return await Posters.best(for: media, page: html, base: url)
     }
 }

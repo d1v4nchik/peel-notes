@@ -691,7 +691,7 @@ final class SelfTest {
             drag.setData(picture.tiffRepresentation, forType: .tiff)
             drag.setString("https://example.com/cat.png", forType: .URL)
             drag.setString("https://example.com/cat.png", forType: .string)
-            check("a picture dragged off a web page counts as a picture", picturePNG(from: drag) != nil)
+            check("a picture dragged off a web page counts as a picture", pictures(from: drag).count == 1 && Clipper.carriesWebAddress(drag))
             let count = store.notes.count
             _ = app.clipper.handleDrop(drag)
             check("…and dropping it on the corner pad makes a picture note, not a link",
@@ -701,7 +701,80 @@ final class SelfTest {
             drag.declareTypes([.string, .tiff], owner: nil)
             drag.setString("some words copied from Word", forType: .string)
             drag.setData(picture.tiffRepresentation, forType: .tiff)
-            check("text that just comes with a picture flavour stays text", picturePNG(from: drag) == nil)
+            check("text that just comes with a picture flavour stays text", pictures(from: drag).isEmpty)
+
+            print("screenshots and several pictures")
+            func coloured(_ color: NSColor, _ width: CGFloat, _ height: CGFloat) -> NSImage {
+                NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in color.setFill(); rect.fill(); return true }
+            }
+            func file(_ name: String, _ image: NSImage) -> URL {
+                let url = URL(fileURLWithPath: directory).appendingPathComponent(name)
+                try? pngData(from: image)?.write(to: url)
+                return url
+            }
+            let shotFile = file("Screenshot 2026-12-24 at 10.04.02.png", coloured(.systemBlue, 300, 180))
+            let marked = file("Bildschirmfoto.png", coloured(.systemGreen, 180, 300))
+            _ = Data("true".utf8).withUnsafeBytes { setxattr(marked.path, "com.apple.metadata:kMDItemIsScreenCapture", $0.baseAddress, $0.count, 0, 0) }
+            let plainFile = file("holiday.png", coloured(.systemOrange, 240, 240))
+            drag.clearContents()
+            drag.writeObjects([shotFile as NSURL])
+            check("a dragged screenshot file doesn't count as coming off a web page", !Clipper.carriesWebAddress(drag))
+            var before = store.notes.count
+            _ = app.clipper.handleDrop(drag)
+            let dropped = store.notes.last
+            check("dropping a screenshot on the corner makes a saved 📸 screenshot note, not a web clip",
+                  store.notes.count == before + 1 && dropped?.isScreenshot == true && dropped?.saved == true && dropped?.source == nil
+                  && dropped?.allTags.contains(AutoTag.screenshot) == true && dropped?.allTags.contains(AutoTag.web) == false)
+            if let id = dropped?.id { app.tossNote(id) }
+            check("screenshots are known by macOS's own mark, in any language; other pictures aren't",
+                  Screenshots.isScreenshot(marked) && !Screenshots.isScreenshot(plainFile))
+
+            drag.clearContents()
+            drag.writeObjects([shotFile as NSURL, marked as NSURL, plainFile as NSURL])
+            before = store.notes.count
+            _ = app.clipper.handleDrop(drag)
+            check("three pictures dropped together share one note", store.notes.count == before + 1 && store.notes.last?.photos.count == 3)
+            if let id = store.notes.last?.id { app.tossNote(id) }
+
+            let album = app.newNote(color: .sky, focus: false)
+            album.placePictures([IncomingPicture(data: pngData(from: coloured(.systemPink, 400, 260))!)], at: nil)
+            album.textView.string = "beach day"
+            album.textView.didChangeText()
+            drag.clearContents()
+            drag.writeObjects([plainFile as NSURL])
+            album.paste(from: drag)
+            check("a picture pasted onto a picture note joins the first one, and the caption stays as it was",
+                  store.note(album.id)?.photos.count == 2 && album.textView.string == "beach day")
+            album.placePictures([IncomingPicture(data: pngData(from: coloured(.systemTeal, 200, 380))!)], at: 3)
+            check("…so does one dropped on the caption", store.note(album.id)?.photos.count == 3 && album.textView.string == "beach day")
+            let albumBack = (try? JSONEncoder().encode(store.note(album.id))).flatMap { try? JSONDecoder().decode(Note.self, from: $0) }
+            check("…and they're all kept when saving, and by the clean-up and phone sync",
+                  albumBack?.photos.count == 3 && albumBack.map { Set($0.pictureFiles) == Set($0.photos) } == true
+                  && albumBack?.hasPlayer == false && albumBack?.isPost == false)
+            check("…and exported", Exporter.html(for: store.note(album.id)!, store: store).components(separatedBy: "<img").count == 4)
+            album.panel.contentView?.layoutSubtreeIfNeeded()
+            check("the note shows them (\(Int(album.imageView.frame.height))pt tall)", album.imageView.frame.height > 150 && !album.imageView.isHidden)
+            album.setCollapsed(true, animated: false)
+            album.setCollapsed(false, animated: false)
+            check("…also after folding and unfolding", !album.imageView.isHidden && album.imageView.frame.height > 150)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [self] in
+                snapshotNote(album, "50-several-pictures")
+                let all = store.note(album.id)?.photos ?? []
+                if all.count == 3 { album.removePicture(all[0]) }
+                check("removing one picture keeps the others", store.note(album.id)?.photos == Array(all.dropFirst()))
+                if let last = all.last { album.removePicture(last) }
+                check("…and with one left it's an ordinary picture note again", store.note(album.id)?.photos.count == 1 && store.note(album.id)?.embed == nil)
+                app.tossNote(album.id)
+            }
+            for aspects in [[1.6, 1.6], [0.5, 0.5], [1, 0.4, 2.2, 1, 1.5]] as [[CGFloat]] {
+                let box = NSSize(width: 340, height: 300)
+                let frames = PhotoGrid.frames(for: aspects, in: box)
+                check("\(aspects.count) pictures fit without cropping or overlapping",
+                      frames.count == aspects.count
+                      && frames.allSatisfy { NSRect(origin: .zero, size: box).insetBy(dx: -0.5, dy: -0.5).contains($0) }
+                      && zip(frames, aspects).allSatisfy { abs($0.width / $0.height - $1) < 0.01 }
+                      && !frames.indices.contains { i in frames.indices.contains { $0 > i && frames[i].insetBy(dx: 0.5, dy: 0.5).intersects(frames[$0]) } })
+            }
 
             print("google docs")
             let checklist = Note(text: "todo\n☐ one\n☑ two", color: .mint)

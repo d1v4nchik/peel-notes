@@ -235,8 +235,9 @@ enum Exporter {
             out.append("<p style=\"\(listBase);margin:6pt 0\">▶︎ <a href=\"https://www.youtube.com/watch?v=\(video)\" style=\"color:#2F66D0\">Watch on YouTube</a></p>")
         }
 
-        // Picture.
-        if let name = note.image, let data = try? Data(contentsOf: store.imageURL(name)), let image = NSImage(data: data) {
+        // Pictures (each goes in at the same place, so last one first).
+        for name in note.photos.reversed() {
+            guard let data = try? Data(contentsOf: store.imageURL(name)), let image = NSImage(data: data) else { continue }
             let width = Int(min(image.size.width, 560))
             out.insert("<p style=\"margin:0 0 8pt 0\"><img src=\"data:image/png;base64,\(data.base64EncodedString())\" width=\"\(width)\" alt=\"\(escape(note.title))\"></p>", at: note.text.isEmpty ? 0 : 1)
         }
@@ -551,7 +552,7 @@ enum Exporter {
     static func share(_ note: Note, app: AppDelegate, from view: NSView) {
         var items: [Any] = []
         if let rich = attributed(fromHTML: html(for: [note], store: app.store)) { items.append(rich) }
-        if let name = note.image { items.append(app.store.imageURL(name)) }
+        items += note.photos.map { app.store.imageURL($0) }
         if let source = note.source, let url = URL(string: source) { items.append(url) }
         let picker = NSSharingServicePicker(items: items)
         picker.show(relativeTo: view.bounds, of: view, preferredEdge: .minY)

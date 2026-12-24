@@ -129,7 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // Several pictures shared at once: one note with all of them.
             if (board.pasteboardItems?.count ?? 0) > 1,
                let images = board.readObjects(forClasses: [NSImage.self]) as? [NSImage], images.count > 1 {
-                clipper.addPictures(images.compactMap { pictureData(from: $0) })
+                clipper.addPictures(images.compactMap { pictureData(from: $0).map { IncomingPicture(data: $0) } })
                 toast.show("added \(images.count) pictures to peel ♡")
             } else if !clipper.addFromService(board) { toast.show("Peel couldn't read that") }
             board.clearContents()

@@ -1,8 +1,11 @@
 import Foundation
 
 /// A video or post shown at the top of a note — the same `embed` field the phone app writes.
-/// `kind`: youtube, instagram, tiktok, video, pinterest, x, substack.
+/// `kind`: youtube, instagram, tiktok, video, pinterest, x, substack — or photos, a picture note with several
+/// pictures of your own (the first is the note's `image`, the rest are in `images`).
 struct Embed: Equatable {
+    static let photos = "photos"
+
     var kind: String
     var url: String?
     var title: String?
@@ -119,7 +122,7 @@ extension Note {
     /// A post from Instagram, Pinterest or X: photos, carousels and pins count, not just videos.
     /// Older clips (and pictures dragged off those sites) only have the link they came from.
     var isPost: Bool {
-        let kind = embed?.kind ?? source.flatMap(Embed.kind(for:))
+        let kind = embed.flatMap { $0.kind == Embed.photos ? nil : $0.kind } ?? source.flatMap(Embed.kind(for:))
         return ["instagram", "pinterest", "x", "tiktok", "youtube"].contains(kind ?? "")
     }
 

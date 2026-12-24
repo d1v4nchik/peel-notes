@@ -76,14 +76,18 @@ final class Clipper {
     static func size(forPicture image: NSImage, width fixedWidth: CGFloat? = nil) -> NSSize {
         guard image.size.width > 0 else { return NoteController.defaultSize }
         let width = fixedWidth ?? min(max(image.size.width, 260), 440)
+        return NSSize(width: width, height: height(forPicture: width * image.size.height / image.size.width))
+    }
+
+    /// How tall a note is with a picture (or several) this tall on top, and room for a caption.
+    static func height(forPicture tall: CGFloat) -> CGFloat {
         let chrome = NoteController.headerHeight + NoteController.footerHeight
             + (Settings.shared.formatBar == .always ? NoteController.barHeight : 0)
-        let picture = min(width * image.size.height / image.size.width, 420)
-        return NSSize(width: width, height: max(picture + chrome + 46, 190))
+        return max(min(tall, 420) + chrome + 46, 190)
     }
 
     @discardableResult
-    private func addClip(page: PageInfo?, text: String?, picture: Data? = nil, screenshot: Bool = false,
+    private func addClip(page: PageInfo?, text: String?, picture: Data? = nil, more: [Data] = [], screenshot: Bool = false,
                          pending: [PasteConverter.PendingImage] = []) -> NoteController? {
         // Links that become special notes (same as the phone): books and films, chord sheets, Substack essays.
         if let link = page?.url, !Stealth, picture == nil, special(link) { return nil }
@@ -107,6 +111,13 @@ final class Clipper {
             note.image = name
             note.isScreenshot = screenshot
             if let image = app.store.image(name) { size = Clipper.size(forPicture: image) }
+            // Several at once: all of them on the same note, side by side.
+            if !more.isEmpty {
+                note.photos = [name] + more.compactMap { app.store.saveImage($0) }
+                let width: CGFloat = 380
+                let grid = PhotoGridView(store: app.store, files: note.photos)
+                size = NSSize(width: width, height: Clipper.height(forPicture: grid.wantedHeight(width: width)))
+            }
         }
         guard !note.isBlank || note.hasPlayer else { return nil }
         // Things you deliberately captured go straight into saved notes.
@@ -320,17 +331,32 @@ final class Clipper {
         handle(pasteboard, fromWeb: true)
     }
 
+    /// Whether a dragged picture really came off a web page: it carries a web address (files and screenshots
+    /// don't) and the browser is the app in front. A browser merely being open says nothing.
+    private func cameFromBrowser(_ pasteboard: NSPasteboard) -> Bool {
+        guard !Stealth, Clipper.carriesWebAddress(pasteboard),
+              let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else { return false }
+        return Clipper.safariLike.union(Clipper.chromiumLike).contains(front)
+    }
+
+    static func carriesWebAddress(_ pasteboard: NSPasteboard) -> Bool {
+        let types = pasteboard.types ?? []
+        guard !types.contains(.fileURL) else { return false }
+        return types.contains(.html) || pasteboard.string(forType: .URL).flatMap(webURL(in:)) != nil
+    }
+
     private func handle(_ pasteboard: NSPasteboard, fromWeb: Bool) -> Bool {
         let text = pasteboard.string(forType: .string)
         let linkName = pasteboard.string(forType: NSPasteboard.PasteboardType("public.url-name"))
 
         // A picture (dragged off a page, an image file, or a copied image) — checked first, because
         // pictures dragged from the web also carry their web address.
-        if let png = picturePNG(from: pasteboard) {
-            if fromWeb, !Stealth, frontBrowser() != nil {
-                clipPage(picture: png)
+        let found = pictures(from: pasteboard)
+        if let first = found.first {
+            if fromWeb, found.count == 1, !first.isScreenshot, cameFromBrowser(pasteboard) {
+                clipPage(picture: first.data)
             } else {
-                addClip(page: nil, text: nil, picture: png)
+                addPictures(found)
             }
             return true
         }
@@ -350,8 +376,8 @@ final class Clipper {
 
         // A picture (dragged image, image file, or copied image).
         let hasFile = pasteboard.types?.contains(.fileURL) == true
-        if text == nil || hasFile, let png = picturePNG(from: pasteboard) ?? NSImage(pasteboard: pasteboard).flatMap({ pictureData(from: $0) }) {
-            if fromWeb, !Stealth, frontBrowser() != nil {
+        if text == nil || hasFile, let png = NSImage(pasteboard: pasteboard).flatMap({ pictureData(from: $0) }) {
+            if fromWeb, cameFromBrowser(pasteboard) {
                 clipPage(picture: png)
             } else {
                 addClip(page: nil, text: nil, picture: png)
@@ -406,15 +432,17 @@ final class Clipper {
         addClip(page: nil, text: nil, picture: png, screenshot: screenshot)
     }
 
-    /// Several pictures at once (from the Share menu): the first on top, the rest between the lines.
-    func addPictures(_ pictures: [Data]) {
-        guard let first = pictures.first, let controller = addClip(page: nil, text: nil, picture: first) else { return }
-        for picture in pictures.dropFirst() { controller.insertInlinePicture(picture) }
+    /// One picture, or several at once: they share a note.
+    @discardableResult
+    func addPictures(_ pictures: [IncomingPicture]) -> NoteController? {
+        guard let first = pictures.first else { return nil }
+        return addClip(page: nil, text: nil, picture: first.data, more: pictures.dropFirst().map(\.data),
+                       screenshot: pictures.allSatisfy(\.isScreenshot))
     }
 
     /// Reads the words in a note's picture (on this Mac, nothing is uploaded) and adds them to the note.
-    func grabText(from id: UUID) {
-        guard let name = app.store.note(id)?.image, let image = app.store.image(name),
+    func grabText(from id: UUID, picture: String? = nil) {
+        guard let name = picture ?? app.store.note(id)?.image, let image = app.store.image(name),
               let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let request = VNRecognizeTextRequest()

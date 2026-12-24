@@ -41,30 +41,13 @@ func tagDot(_ tag: String) -> NSImage {
 func hasPicture(_ pasteboard: NSPasteboard) -> Bool {
     let types = pasteboard.types ?? []
     var isPicture = types.contains(.tiff) || types.contains(.png)
-    if let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-       let file = files.first {
-        guard let type = UTType(filenameExtension: file.pathExtension), type.conforms(to: .image) else { return false }
+    if let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !files.isEmpty {
+        guard files.contains(where: isPictureFile) else { return false }
         isPicture = true
     }
     guard isPicture else { return false }
     if let text = pasteboard.string(forType: .string), !types.contains(.fileURL), Clipper.webURL(in: text) == nil { return false }
     return true
-}
-
-/// The picture itself, ready to store (see `pictureData(from:)`). Only call this on drop or paste.
-func picturePNG(from pasteboard: NSPasteboard) -> Data? {
-    guard hasPicture(pasteboard) else { return nil }
-    let types = pasteboard.types ?? []
-    var keepPNG = types.contains(.png)
-    if let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-       let file = files.first, let type = UTType(filenameExtension: file.pathExtension) {
-        // SVG drawings: drawn sharp at a good size (they're tiny at their own size).
-        if type.conforms(to: .svg) { return NSImage(contentsOf: file).flatMap(SVG.rasterize) }
-        keepPNG = type.conforms(to: .png) || type.conforms(to: .gif)
-        if let image = NSImage(contentsOf: file) { return pictureData(from: image, keepPNG: keepPNG) }
-    }
-    guard let image = NSImage(pasteboard: pasteboard) else { return nil }
-    return pictureData(from: image, keepPNG: keepPNG)
 }
 
 /// A view that only paints: clicks and drags go to whatever is underneath.
@@ -456,15 +439,16 @@ final class HoverView: NSView {
     override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() }
 
     var onHover: ((Bool) -> Void)?
-    var onPictureDrop: ((Data) -> Void)?
+    var onPictureDrop: (([IncomingPicture]) -> Void)?
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         hasPicture(sender.draggingPasteboard) ? .copy : []
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard let png = picturePNG(from: sender.draggingPasteboard) else { return false }
-        onPictureDrop?(png)
+        let found = pictures(from: sender.draggingPasteboard)
+        guard !found.isEmpty else { return false }
+        onPictureDrop?(found)
         return true
     }
     private var area: NSTrackingArea?
@@ -564,7 +548,7 @@ final class NoteTextView: NSTextView {
     static let unchecked = "☐"
     static let checked = "☑"
 
-    var onPictureDrop: ((Data, Int?) -> Void)?
+    var onPictureDrop: (([IncomingPicture], Int?) -> Void)?
     var menuProvider: ((NSMenu?, NSEvent) -> NSMenu?)?
     var onOpenImage: ((String) -> Void)?
     var onEditFormula: ((NSRange, String, Bool) -> Void)?
@@ -726,9 +710,10 @@ final class NoteTextView: NSTextView {
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        if let png = picturePNG(from: sender.draggingPasteboard), let onPictureDrop {
+        let found = pictures(from: sender.draggingPasteboard)
+        if !found.isEmpty, let onPictureDrop {
             let point = convert(sender.draggingLocation, from: nil)
-            onPictureDrop(png, characterIndexForInsertion(at: point))
+            onPictureDrop(found, characterIndexForInsertion(at: point))
             return true
         }
         return super.performDragOperation(sender)
@@ -1200,7 +1185,7 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
     private var barHeightConstraint: NSLayoutConstraint!
     private var stripHeight: NSLayoutConstraint!
     private var hovering = false
-    private var shownImage: String?
+    private var shownPhotos: [String]?
     private var shownSaved: Bool?
     private var shownPinned: Bool?
     private var settled = false
@@ -1293,8 +1278,9 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
     /// A picture finished loading or arrived late (e.g. from the phone): show it at its real size.
     private func pictureReady(_ name: String) {
         guard let note = store.note(id) else { return }
-        if note.image == name {
-            shownImage = nil
+        if note.photos.contains(name) {
+            shownPhotos = nil
+            grid?.needsDisplay = true
             apply(note)
         }
         guard textView.string.contains(name) else { return }
@@ -1602,9 +1588,9 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
 
         textView.registerForDraggedTypes([.tiff, .png, .fileURL])
         root.registerForDraggedTypes([.tiff, .png, .fileURL])
-        textView.onPictureDrop = { [weak self] png, index in self?.placePicture(png, at: index) }
+        textView.onPictureDrop = { [weak self] pictures, index in self?.placePictures(pictures, at: index) }
         root.menuProvider = { [weak self] in self?.noteMenu() }
-        root.onPictureDrop = { [weak self] png in self?.placePicture(png, at: nil) }
+        root.onPictureDrop = { [weak self] pictures in self?.placePictures(pictures, at: nil) }
         textView.menuProvider = { [weak self] standard, event in self?.contextMenu(standard, event: event) }
         textView.onCopy = { [weak self] range in self?.copySelection(range, to: .general) ?? false }
         textView.onEditFormula = { [weak self] range, latex, inline in self?.editFormula(line: range, latex: latex, inline: inline) }
@@ -1897,6 +1883,33 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
         }
     }
 
+    // MARK: Several pictures
+
+    private var grid: PhotoGridView?
+
+    /// Picture notes with more than one picture show them all, side by side.
+    private func updateGrid(_ note: Note) {
+        guard note.showsPhotoGrid else {
+            grid?.removeFromSuperview()
+            grid = nil
+            return
+        }
+        if let grid { grid.files = note.photos; return }
+        let view = PhotoGridView(store: store, files: note.photos)
+        view.menuProvider = { [weak self] file in self?.coverMenu(for: file) }
+        view.frame = imageView.bounds
+        view.autoresizingMask = [.width, .height]
+        imageView.addSubview(view)
+        grid = view
+    }
+
+    /// Height ÷ width of what's at the top of the note (nil with nothing there).
+    private var pictureShape: CGFloat? {
+        if let grid { let width = max(panel.frame.width, 1); return grid.wantedHeight(width: width) / width }
+        guard let image = imageView.image, image.size.width > 0 else { return nil }
+        return image.size.height / image.size.width
+    }
+
     /// Picture and video notes can be made small (the picture scales down); others keep room to write.
     private var normalMinSize: NSSize {
         guard let note = store.note(id), note.image != nil || note.hasPlayer else { return NSSize(width: 250, height: 170) }
@@ -1926,14 +1939,14 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
             imageView.isHidden = false
             return
         }
-        guard let image = imageView.image, image.size.width > 0 else {
+        guard let shape = pictureShape else {
             imageHeight.constant = 0
             return
         }
         let width = panel.frame.width
         let chrome = Self.headerHeight + Self.footerHeight + barHeightConstraint.constant + stripHeight.constant
         let room = panel.frame.height - chrome - 44
-        imageHeight.constant = max(0, min(width * image.size.height / image.size.width, room))
+        imageHeight.constant = max(0, min(width * shape, room))
     }
 
     // MARK: Reflecting the note
@@ -2072,10 +2085,12 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
 
         if !isCollapsed && !isCaptionHidden { panel.minSize = normalMinSize }
         updateHero(note)
-        if note.image != shownImage {
-            shownImage = note.image
-            imageView.image = note.image.flatMap { store.image($0) }
-            imageView.isHidden = imageView.image == nil && hero == nil
+        if note.photos != shownPhotos {
+            shownPhotos = note.photos
+            updateGrid(note)
+            // With several pictures the grid shows them all, the first one included.
+            imageView.image = grid == nil ? note.image.flatMap { store.image($0) } : nil
+            imageView.isHidden = imageView.image == nil && hero == nil && grid == nil
             animateLayout { updateImageHeight() }
         }
         textView.placeholderText = note.image == nil && !note.hasPlayer ? "write something cute…" : "add a caption…"
@@ -2382,8 +2397,7 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
         if hide {
             store.update(id) { $0.captionHidden = true; $0.expandedHeight = Double(frame.height) }
             isCaptionHidden = true
-            let aspect: CGFloat
-            if let image = imageView.image, image.size.width > 0 { aspect = image.size.height / image.size.width } else { aspect = 9.0 / 16 }
+            let aspect = pictureShape ?? 9.0 / 16
             let picture = min(round(frame.width * aspect), 560)
             let tall = Self.headerHeight + stripHeight.constant + picture
             frame.origin.y += frame.height - tall
@@ -2442,6 +2456,7 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
             pattern.isHidden = false
             scroll.isHidden = false
             footer.isHidden = false
+            imageView.isHidden = imageView.image == nil && hero == nil && grid == nil && player == nil
             if isCaptionHidden { tuckCaption(true) }
         }
     }
@@ -2467,7 +2482,8 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
     }
 
     /// Right-click on the note's top picture (or video).
-    private func coverMenu() -> NSMenu? {
+    /// `file`: which one was clicked, when there are several.
+    private func coverMenu(for file: String? = nil) -> NSMenu? {
         guard let note = store.note(id), note.image != nil || note.hasPlayer else { return nil }
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -2484,14 +2500,14 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
             }
             menu.addItem(.separator())
         }
-        menu.addItem(ActionItem("Copy Picture") { [weak self] in self?.copyPicture() })
-        menu.addItem(ActionItem("Open in Preview") { [weak self] in self?.openPicture() })
+        menu.addItem(ActionItem("Copy Picture") { [weak self] in self?.copyPicture(file) })
+        menu.addItem(ActionItem("Open in Preview") { [weak self] in self?.openPicture(file) })
         menu.addItem(ActionItem("Grab Text from Picture") { [weak self] in
             guard let self else { return }
-            self.app.clipper.grabText(from: self.id)
+            self.app.clipper.grabText(from: self.id, picture: file)
         })
         menu.addItem(.separator())
-        menu.addItem(ActionItem("Remove Picture") { [weak self] in self?.removePicture() })
+        menu.addItem(ActionItem("Remove Picture") { [weak self] in self?.removePicture(file) })
         return menu
     }
 
@@ -2521,10 +2537,15 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
         guard let name = store.saveImage(png) else { return }
         store.update(id, touch: true) { $0.image = name; $0.isScreenshot = screenshot }
         refresh()
-        // Grow (smoothly, downwards) to the same size a new picture note would have — never shrink.
-        guard let image = imageView.image, image.size.width > 0 else { return }
+        growForPictures()
+    }
+
+    /// Grows (smoothly, downwards) to the same size a new picture note would have — never shrinks.
+    private func growForPictures() {
+        guard !isCollapsed, let shape = pictureShape else { return }
+        guard !isCaptionHidden else { fitToPicture(); settle(); return }
         var frame = panel.frame
-        let grow = max(0, Clipper.size(forPicture: image, width: frame.width).height - frame.height)
+        let grow = max(0, Clipper.height(forPicture: frame.width * shape) - frame.height)
         guard grow > 0 else { return }
         frame.size.height += grow
         frame.origin.y -= grow
@@ -2543,15 +2564,33 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
         })
     }
 
-    /// A picture goes on top of an empty note (a picture note), or between the lines of one you've written in.
-    func placePicture(_ png: Data, at index: Int?) {
-        let note = store.note(id)
+    /// Pictures go on top of an empty note (a picture note), join the ones a picture note already has,
+    /// or go between the lines of a note you've written in.
+    func placePictures(_ pictures: [IncomingPicture], at index: Int?) {
+        guard let first = pictures.first, let note = store.note(id) else { return }
         let empty = textView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if empty && note?.image == nil && note?.hasPlayer != true {
-            attachPicture(png)
+        if empty && note.image == nil && !note.hasPlayer && note.media == nil {
+            attachPicture(first.data, screenshot: pictures.allSatisfy(\.isScreenshot))
+            addPhotos(pictures.dropFirst().map(\.data))
+        } else if note.takesMorePhotos {
+            addPhotos(pictures.map(\.data))
         } else {
-            insertInlinePicture(png, at: index)
+            // One after another from where they were dropped.
+            for (offset, picture) in pictures.enumerated() { insertInlinePicture(picture.data, at: offset == 0 ? index : nil) }
         }
+    }
+
+    func placePicture(_ png: Data, at index: Int?) { placePictures([IncomingPicture(data: png)], at: index) }
+
+    /// More pictures next to the one(s) at the top of a picture note.
+    private func addPhotos(_ pictures: [Data]) {
+        let names = pictures.compactMap { store.saveImage($0) }
+        guard !names.isEmpty else { return }
+        undoable(names.count == 1 ? "Add Picture" : "Add Pictures") {
+            store.update(id, touch: true) { $0.photos += names }
+        }
+        refresh()
+        growForPictures()
     }
 
     func insertInlinePicture(_ png: Data, at index: Int? = nil) {
@@ -2578,8 +2617,9 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
             insertPasted(PasteConverter.Result(text: exact, rich: true))
             return true
         }
-        if let png = picturePNG(from: pasteboard) {
-            placePicture(png, at: nil)
+        let found = pictures(from: pasteboard)
+        if !found.isEmpty {
+            placePictures(found, at: nil)
             return true
         }
         // SVG code: the drawing, with its code underneath as the caption.
@@ -2684,6 +2724,7 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
         fragment.tags = []
         fragment.source = nil
         fragment.image = nil
+        fragment.embed = nil
         fragment.video = nil
         Exporter.copy([fragment], store: store, to: pasteboard, fragment: range.location != 0)
         // Just one picture selected? The picture itself goes on the clipboard too (Messages, Preview…).
@@ -2721,20 +2762,25 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
         settle()
     }
 
-    private func copyPicture() {
-        guard let image = imageView.image else { return }
+    private func copyPicture(_ file: String? = nil) {
+        guard let image = file.flatMap({ store.image($0) }) ?? imageView.image else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects([image])
     }
 
-    private func openPicture() {
-        guard let name = store.note(id)?.image else { return }
+    private func openPicture(_ file: String? = nil) {
+        guard let name = file ?? store.note(id)?.image else { return }
         NSWorkspace.shared.open(store.imageURL(name))
     }
 
-    private func removePicture() {
-        store.update(id, touch: true) { $0.image = nil; $0.isScreenshot = false }
+    func removePicture(_ file: String? = nil) {
+        undoable("Remove Picture") {
+            store.update(id, touch: true) { note in
+                if let file { note.photos.removeAll { $0 == file } } else { note.image = nil; note.isScreenshot = false }
+            }
+        }
         refresh()
+        if store.note(id)?.image != nil { fitToPicture() }
     }
 
     // MARK: YouTube
@@ -2862,9 +2908,13 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTe
             relayoutForWidth()
             store.update(id) { $0.frame = panel.frame }
         }
+        fitToPicture()
+    }
+
+    /// A note showing only its picture takes the picture's shape.
+    private func fitToPicture() {
         guard isCaptionHidden, !isCollapsed else { return }
-        let aspect: CGFloat
-        if let image = imageView.image, image.size.width > 0 { aspect = image.size.height / image.size.width } else { aspect = 9.0 / 16 }
+        let aspect = pictureShape ?? 9.0 / 16
         var frame = panel.frame
         let tall = Self.headerHeight + stripHeight.constant + round(frame.width * aspect)
         guard abs(frame.height - tall) > 1 else { return }

@@ -44,7 +44,10 @@ object MediaLinks {
 // MARK: - Books, movies and shows from a shared link
 
 internal fun Clipper.clipMedia(url: String, site: String): ClipResult? {
-    val page = fetchPreview(url) ?: return null
+    val page = fetchPreview(url)
+    // A bot check instead of the page: go by the title in the address.
+    if (page?.meta("og:title") == null) mediaFromAddress(url, site)?.let { return it }
+    if (page == null) return null
     var title = page.meta("og:title") ?: page.title() ?: return null
     val description = page.meta("og:description") ?: page.meta("description")
     val ogType = page.meta("og:type").orEmpty()
@@ -67,6 +70,27 @@ internal fun Clipper.clipMedia(url: String, site: String): ClipResult? {
     return saveMedia(media)
 }
 
+/** "…/tv/1649456/twenty-five-twenty-one" spells out the title; the catalogues know the rest. */
+private fun Clipper.mediaFromAddress(url: String, site: String): ClipResult? {
+    if (site !in setOf("simkl", "letterboxd", "trakt")) return null
+    val slug = url.substringBefore('?').split('/').drop(3).lastOrNull { part -> part.any { it.isLetter() } }
+        ?.takeIf { it !in setOf("tv", "movies", "shows", "anime", "film") && "-" in it || site == "letterboxd" && "/film/" in url } ?: return null
+    val year = Regex("""-((?:19|20)\d{2})$""").find(slug)?.groupValues?.get(1)
+    val name = (if (year != null) slug.dropLast(5) else slug).replace('-', ' ')
+    val type = if (listOf("/tv/", "/shows/", "/anime/").any { it in url }) Media.Type.SHOW else Media.Type.MOVIE
+    fun same(a: String) = a.lowercase().filter { it.isLetterOrDigit() }
+    val hit = MediaSearch.find(this, type, name).firstOrNull { same(it.title) == same(name) && (year == null || it.year == year) }
+    val title = hit?.title ?: name.split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+    return saveMedia(Media(type, title, hit?.by, hit?.year ?: year, hit?.coverUrl?.let { downloadImage(it) }, link = url, site = site,
+        genres = hit?.genres.orEmpty(), runtime = hit?.runtime, summary = hit?.summary?.take(1500)))
+}
+
+/** The poster at the right-hand edge of a Simkl banner. */
+private fun posterOf(b: Bitmap): Bitmap {
+    val width = b.height * 2 / 3
+    return if (b.width > b.height * 1.15 && width > 0) Bitmap.createBitmap(b, b.width - width, 0, width, b.height) else b
+}
+
 /**
  * The real poster. Simkl's link preview is a wide banner (title, advert and a small poster), so its poster is taken
  * from the page instead, or cut out of the banner, where it fills the right-hand edge.
@@ -76,12 +100,7 @@ private fun Clipper.bestCover(site: String, page: Clipper.Page): String? {
     if (site == "simkl") {
         Regex("""/posters/\d+/[0-9a-zA-Z]+""").find(page.html.replace("\\/", "/"))?.value
             ?.let { downloadImage("https://simkl.in${it}_m.webp") }?.let { return it }
-        return preview?.let { url ->
-            downloadImage(url) { b ->
-                val width = b.height * 2 / 3
-                if (b.width > b.height * 1.15 && width > 0) Bitmap.createBitmap(b, b.width - width, 0, width, b.height) else b
-            }
-        }
+        return preview?.let { downloadImage(it, ::posterOf) }
     }
     return preview?.let { downloadImage(it) }
 }
@@ -98,11 +117,10 @@ object CoverRepair {
         val clipper = Clipper(context)
         for (note in store.notes.value) {
             val media = note.media ?: continue
-            val link = media.link ?: continue
             val old = media.cover?.let(store::imageFile)?.takeIf { it.exists() } ?: continue
             if (media.site != "simkl" || !isBanner(old) || !tried.add(note.id)) continue
-            val cover = clipper.fetchPreview(link)?.let { clipper.bestCover("simkl", it) } ?: continue
-            if (isBanner(store.imageFile(cover))) continue
+            // The banner already holds the poster, so there's no need to ask the site again.
+            val cover = BitmapFactory.decodeFile(old.path)?.let { clipper.saveBitmap(posterOf(it)) } ?: continue
             store.update(note.id) { n -> n.media?.let { n.withMedia(it.copy(cover = cover)) } ?: n }
         }
     }
@@ -273,9 +291,28 @@ data class MediaHit(
 object MediaSearch {
     suspend fun search(clipper: Clipper, type: Media.Type, query: String): List<MediaHit> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList()
-        runCatching {
-            if (type == Media.Type.BOOK) books(clipper, query) else screen(clipper, type, query)
-        }.getOrDefault(emptyList())
+        find(clipper, type, query)
+    }
+
+    /** The same, for code that's already off the main thread. */
+    internal fun find(clipper: Clipper, type: Media.Type, query: String): List<MediaHit> {
+        if (type == Media.Type.SHOW) runCatching { shows(clipper, query) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+        return runCatching { if (type == Media.Type.BOOK) books(clipper, query) else screen(clipper, type, query) }.getOrDefault(emptyList())
+    }
+
+    /** Shows from TVmaze: proper portrait posters, and far more than Apple sells. */
+    private fun shows(clipper: Clipper, query: String): List<MediaHit> {
+        val found = Json.parseToJsonElement(clipper.fetch("https://api.tvmaze.com/search/shows?q=${clipper.enc(query)}", "Peel-Notes/1.0").html) as JsonArray
+        return found.mapNotNull { r ->
+            val show = (r as? JsonObject)?.get("show") as? JsonObject ?: return@mapNotNull null
+            MediaHit(
+                Media.Type.SHOW, show["name"]?.stringOrNull() ?: return@mapNotNull null, null, show["premiered"]?.stringOrNull()?.take(4),
+                (show["image"] as? JsonObject)?.get("original")?.stringOrNull(), show["url"]?.stringOrNull(), "tvmaze",
+                genres = (show["genres"] as? JsonArray)?.mapNotNull { it.stringOrNull() }.orEmpty(),
+                runtime = (show["averageRuntime"] as? JsonPrimitive)?.intOrNull,
+                summary = show["summary"]?.stringOrNull()?.replace(Regex("<[^>]+>"), "")?.let(RecipeImport::clean),
+            )
+        }
     }
 
     private fun books(clipper: Clipper, query: String): List<MediaHit> {

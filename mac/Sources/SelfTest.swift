@@ -1345,6 +1345,9 @@ final class SelfTest {
             let cut = Posters.cutFromSimklBanner(bannerData)
             check("a wide share banner counts as a banner, a cover doesn't", Posters.isBanner(bannerData) && !Posters.isBanner(NSSize(width: 340, height: 500)))
             check("…and the poster can be cut out of Simkl's", cut != nil && !Posters.isBanner(cut!))
+            let slug = SpecialLinks.slugTitle("https://simkl.com/tv/1649456/twenty-five-twenty-one")
+            check("a title can be read from the address when the site won't show its page", slug?.title == "twenty five twenty one" && slug?.year == nil
+                  && SpecialLinks.slugTitle("https://letterboxd.com/film/dune-2021/")?.year == "2021")
             var pin = Note(text: "Sofa ideas | Pinterest", color: .blush)
             pin.embed = Embed(kind: "pinterest", url: "https://www.pinterest.com/pin/123456789/")
             pin.image = store.saveImage(bannerData)

@@ -448,7 +448,7 @@ enum SpecialLinks {
         // Link-preview robots get the real page where browsers sometimes get a bot check (IMDb).
         var html = await fetch(url, agent: "facebookexternalhit/1.1")
         if html.flatMap({ meta($0, "og:title") }) == nil { html = await fetch(url, agent: "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15") }
-        guard let html, var title = meta(html, "og:title") else { return nil }
+        guard let html, var title = meta(html, "og:title") else { return await fromAddress(link, site: site, store: store) }
         let description = meta(html, "og:description") ?? meta(html, "description")
         let ogType = meta(html, "og:type") ?? ""
         let type: Media.Kind = ["goodreads", "fable", "openlibrary"].contains(site) ? .book
@@ -476,6 +476,33 @@ enum SpecialLinks {
         var note = Kinds.libraryNote(media)
         note.source = link
         return note
+    }
+
+    /// Simkl, Letterboxd and Trakt sometimes answer with a bot check instead of the page. Their addresses spell out the
+    /// title ("/tv/1649456/twenty-five-twenty-one"), so look that up in the catalogues instead of giving up.
+    static func fromAddress(_ link: String, site: String, store: Store) async -> Note? {
+        guard ["simkl", "letterboxd", "trakt"].contains(site), let name = slugTitle(link) else { return nil }
+        let type: Media.Kind = ["/tv/", "/shows/", "/anime/"].contains { link.contains($0) } ? .show : .movie
+        func same(_ a: String) -> String { a.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let hit = await MediaSearch.search(type, name.title).first { same($0.title) == same(name.title) && (name.year == nil || $0.year == name.year) }
+        var media = Media(type: type, title: hit?.title ?? name.title.capitalized, by: hit?.by, year: hit?.year ?? name.year, link: link, site: site,
+                          genres: hit?.genres ?? [], runtime: hit?.runtime, summary: hit?.summary)
+        if let url = hit?.coverURL, let picture = await Posters.download(url) {
+            media.cover = await MainActor.run { store.saveImage(picture) }
+        }
+        var note = Kinds.libraryNote(media)
+        note.source = link
+        return note
+    }
+
+    /// "…/film/dune-2021/" → ("dune", "2021")
+    static func slugTitle(_ link: String) -> (title: String, year: String?)? {
+        guard let slug = URL(string: link)?.pathComponents.last(where: { part in part.contains { $0.isLetter } }),
+              !["tv", "movies", "shows", "anime", "film"].contains(slug) else { return nil }
+        var words = slug.split(separator: "-").map(String.init)
+        var year: String?
+        if words.count > 1, let last = words.last, last.range(of: #"^(19|20)\d{2}$"#, options: .regularExpression) != nil { year = last; words.removeLast() }
+        return words.isEmpty ? nil : (words.joined(separator: " "), year)
     }
 
     /// Ultimate Guitar: the chord sheet with chords inline as [Am].
@@ -542,9 +569,13 @@ enum CoverRepair {
                 let size = media.cover.flatMap { store.pictureSize($0) }
                 if let size, !Posters.isBanner(size) { continue }
                 tried.insert(id)
+                let saved = size == nil ? nil : media.cover.map { store.imageURL($0) }
                 Task.detached(priority: .utility) {
+                    // Simkl's banner already holds the poster: cut it out, no need to ask the site again.
+                    var found = media.site == "simkl" ? saved.flatMap { try? Data(contentsOf: $0) }.flatMap(Posters.cutFromSimklBanner) : nil
+                    if found == nil { found = await cover(for: media) }
                     // A banner is only worth replacing with a real cover.
-                    guard let picture = await cover(for: media), size == nil || !Posters.isBanner(picture) else { return }
+                    guard let picture = found, size == nil || !Posters.isBanner(picture) else { return }
                     await MainActor.run {
                         guard let name = store.saveImage(picture) else { return }
                         store.update(id, touch: true) { n in var m = n.media; m?.cover = name; n.media = m }

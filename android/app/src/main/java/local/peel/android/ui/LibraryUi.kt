@@ -187,7 +187,7 @@ fun MediaSearchSheet(start: Media.Type, onAdded: (String) -> Unit) {
             Text("Nothing found yet. Try fewer words.", style = PeelType.small.copy(color = Ink.copy(alpha = 0.5f)))
         }
         Text(
-            if (type == Media.Type.BOOK) "Books from Open Library" else "Movies and shows from Apple's catalogue",
+            if (type == Media.Type.BOOK) "Books from Open Library" else "Movies from Apple's catalogue, shows from TVmaze",
             style = PeelType.small.copy(fontSize = 11.sp, color = Ink.copy(alpha = 0.35f)),
         )
     }

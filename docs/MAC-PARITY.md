@@ -78,7 +78,7 @@ Tag Mac releases `mac-vX.Y` and Android ones `android-vX.Y`. Each app only looks
 Recipes stay as they are: text plus the `recipe` tag.
 
 **Search sources (no API keys):** books from Open Library (`openlibrary.org/search.json`, covers from `covers.openlibrary.org`);
-movies and shows from the iTunes Search API (`media=movie` / `media=tvShow`). Links shared from Goodreads, Fable, Letterboxd, IMDb,
+movies from the iTunes Search API (`media=movie`), shows from TVmaze (`api.tvmaze.com/search/shows`), then iTunes. Links shared from Goodreads, Fable, Letterboxd, IMDb,
 Trakt or Simkl become media notes via the page's og:title / og:image / description.
 Simkl's og:image is a wide share banner, so its cover is the page's own poster (`simkl.in/posters/…_m.webp`), or failing that
 the poster cut out of the banner's right-hand edge.
